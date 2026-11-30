@@ -1,10 +1,11 @@
 import uuid
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.user import User
@@ -13,7 +14,23 @@ from app.models.user import User
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
+# While users.must_change_password is true, ONLY these (method, path) pairs may be called with
+# the account's token; everything else answers 403 password_change_required. Enforced in
+# get_current_user so a new endpoint cannot forget it. Exact match, so it fails closed.
+# (logout and refresh do not authenticate through get_current_user; they are listed so the
+# contract is written down in one place.)
+PASSWORD_CHANGE_REQUIRED = "password_change_required"
+_AUTH = f"{settings.API_V1_PREFIX}/auth"
+PASSWORD_CHANGE_ALLOWED = {
+    ("GET", f"{_AUTH}/me"),
+    ("POST", f"{_AUTH}/password/change"),
+    ("POST", f"{_AUTH}/logout"),
+    ("POST", f"{_AUTH}/refresh"),
+}
+
+
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> User:
@@ -45,10 +62,14 @@ async def get_current_user(
     if user is None or not user.is_active:
         raise unauthorized
 
+    if user.must_change_password and (request.method, request.url.path) not in PASSWORD_CHANGE_ALLOWED:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PASSWORD_CHANGE_REQUIRED)
+
     return user
 
 
 async def get_optional_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> User | None:
@@ -57,7 +78,7 @@ async def get_optional_user(
     showing a logged-in user the logged-out teaser."""
     if credentials is None:
         return None
-    return await get_current_user(credentials, db)
+    return await get_current_user(request, credentials, db)
 
 
 async def get_current_admin_user(

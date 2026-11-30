@@ -28,6 +28,7 @@ wishlist, or notification model/endpoint in the codebase.
 | GET | `/api/v1/auth/me` | ✅ |
 | POST | `/api/v1/auth/refresh` | ✅ |
 | POST | `/api/v1/auth/logout` | ✅ |
+| POST | `/api/v1/auth/password/change` | ✅ (temporary-password flow, see §3) |
 | POST | `/api/v1/auth/logout-all` | ✅ |
 | GET | `/api/v1/auth/sessions` | ✅ |
 | DELETE | `/api/v1/auth/sessions/{id}` | ✅ |
@@ -107,7 +108,8 @@ frontend error-handling layer gets too invested in one shape or the other.
 - `201` →
   ```jsonc
   {
-    "user": { "id": "uuid", "email": "a@b.com", "full_name": "string", "is_admin": false },
+    "user": { "id": "uuid", "email": "a@b.com", "full_name": "string", "is_admin": false,
+              "must_change_password": false },
     "access_token": "eyJ...",
     "token_type": "bearer"
   }
@@ -137,7 +139,8 @@ Requires `Authorization: Bearer <access_token>`.
 - `200` →
   ```jsonc
   { "id": "uuid", "email": "a@b.com", "full_name": "string", "avatar_url": null,
-    "is_admin": false, "artist_status": "none", "artist_profile_id": null }
+    "is_admin": false, "artist_status": "none", "must_change_password": false,
+    "artist_profile_id": null }
   ```
   `artist_status` is one of `none` / `pending` / `approved` / `rejected` (see the artist
   application flow below). `artist_profile_id` is currently **always `null`** — it isn't
@@ -160,6 +163,47 @@ No body. Reads the `refresh_token` cookie.
 
 No body. Reads the `refresh_token` cookie (no-op if absent).
 - `200` → `{"detail": "Logged out successfully"}`, clears the cookie
+
+### `POST /api/v1/auth/password/change`
+
+Temporary-password flow. Requires `Authorization: Bearer <access_token>`. Works for any signed-in
+password account, flagged or not.
+
+```jsonc
+// Request
+{ "current_password": "string", "new_password": "string" }
+```
+- `200` → same shape as `/login` (`user` incl. `must_change_password: false`, `access_token`,
+  `token_type`) and sets a fresh `refresh_token` cookie. The flag is cleared, **every** refresh
+  token of the user (this browser's old one included) is revoked and replaced by the new cookie's
+  session. Other devices must log in again; their already-issued access tokens stay valid for at
+  most the 15-minute access-token lifetime.
+- `400` → `{"detail": "Current password is incorrect"}`
+- `400` → `{"detail": "This account has no password because it signs in with Google. Use Google sign-in instead."}`
+  (account has no `password_hash`)
+- `422` → `{"detail": "New password must be different from your current password"}` or
+  `{"detail": "Password must not be empty"}`. Note these are string `detail`s, not FastAPI's
+  list-shaped validation errors. A body missing a field gives the usual list-shaped 422.
+  ⚠️ The only password rule is "non-empty", identical to registration (which has no strength rules);
+  see the `needs-decision` issue on password policy.
+- `401` → `{"detail": "Not authenticated"}` (missing/invalid token, or deactivated account)
+- Concurrent requests are serialised on the user row; the loser gets the `400` incorrect-password
+  response.
+
+### Forced password change (`must_change_password`)
+
+`must_change_password: bool` is now on the `user` object of `/register` and `/login` and on
+`GET /auth/me` (additive; `false` for all existing accounts). While it is `true`, **every**
+authenticated JSON endpoint except `GET /auth/me`, `POST /auth/password/change`,
+`POST /auth/logout` and `POST /auth/refresh` answers
+
+- `403` → `{"detail": "password_change_required"}`
+
+This includes the `/admin/*` JSON endpoints and the optional-auth public catalogue routes when a
+flagged user's Bearer token is sent. Anonymous requests are unaffected. It is enforced in
+`app/api/deps.py::get_current_user` through an allow-list of (method, path), so new endpoints are
+covered automatically. The HTML admin panel uses its own session cookie and is not covered by this.
+Login with a temporary password behaves exactly like any other login (same errors).
 
 ### `POST /api/v1/auth/logout-all`
 

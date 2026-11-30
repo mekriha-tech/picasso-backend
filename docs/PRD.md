@@ -92,6 +92,7 @@ CREATE TABLE users (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email           CITEXT NOT NULL UNIQUE,
   password_hash   TEXT,                          -- NULL for OAuth-only accounts
+  must_change_password BOOLEAN NOT NULL DEFAULT false, -- admin-issued temp password
   full_name       TEXT NOT NULL,
   avatar_url      TEXT,
   location        TEXT,
@@ -415,6 +416,7 @@ CREATE INDEX refresh_tokens_expiry_idx ON refresh_tokens(expires_at)
 | `POST /auth/logout` | the presented token |
 | `POST /auth/logout-all` | every unrevoked token for the user |
 | Password reset completed | every token for the user |
+| Password changed (`/auth/password/change`) | every token for the user, then one new session for the caller (reason `password_change`) |
 | Reuse detected | the whole `family_id` |
 | Admin suspends a user | every token for the user |
 | Email changed | every token for the user |
@@ -439,6 +441,7 @@ Base path `/api/v1`. JSON only. Auth via a stateless JWT access token (15 min, `
 | POST | `/auth/logout-all` | **Auth.** Revokes every unrevoked refresh token for the user |
 | GET | `/auth/sessions` | **Auth.** Active sessions from `refresh_tokens` (created, last used, user agent, IP) for the account Profile tab |
 | DELETE | `/auth/sessions/{id}` | **Auth.** Revoke one session |
+| POST | `/auth/password/change` | **Auth.** `{current_password, new_password}` → like login. Clears `users.must_change_password`, revokes all refresh tokens (reason `password_change`) and starts a fresh session. While `must_change_password` is true every other authenticated endpoint except `/auth/me`, `/auth/logout`, `/auth/refresh` answers 403 `password_change_required` |
 | POST | `/auth/password/forgot` · `/auth/password/reset` | Emailed single-use token; a completed reset revokes all refresh tokens |
 | GET | `/auth/me` | Current user incl. `artist_status`, `is_admin`, `artist_profile_id` — the front end gates `/studio` on this |
 
