@@ -23,6 +23,10 @@ NO_PASSWORD_SET = (
 )
 SAME_PASSWORD = "New password must be different from your current password"
 PASSWORD_EMPTY = "Password must not be empty"
+PASSWORD_MIN_LENGTH = 8
+PASSWORD_MAX_LENGTH = 128
+PASSWORD_TOO_SHORT = f"Password must be at least {PASSWORD_MIN_LENGTH} characters"
+PASSWORD_TOO_LONG = f"Password must be at most {PASSWORD_MAX_LENGTH} characters"
 
 
 class PasswordChangeError(Exception):
@@ -33,15 +37,14 @@ class PasswordChangeError(Exception):
 
 
 def validate_new_password(new_password: str) -> None:
-    """The password rules, in one place.
-
-    Registration enforces no password policy at all today (docs/API_REFERENCE.md), and the
-    issue says "same rules as registration", so the only rule is non-empty. Tightening this
-    (and registration) is a product decision, tracked in a needs-decision issue; when it
-    lands, change only this function and call it from /register too.
-    """
+    """The one password rule, shared by POST /auth/register and POST /auth/password/change
+    (decision on issue #46): 8 to 128 characters. Raises PasswordChangeError(422)."""
     if not new_password:
         raise PasswordChangeError(422, PASSWORD_EMPTY)
+    if len(new_password) < PASSWORD_MIN_LENGTH:
+        raise PasswordChangeError(422, PASSWORD_TOO_SHORT)
+    if len(new_password) > PASSWORD_MAX_LENGTH:
+        raise PasswordChangeError(422, PASSWORD_TOO_LONG)
 
 
 def locked_user_query(user_id: uuid.UUID) -> Select:

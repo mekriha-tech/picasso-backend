@@ -434,7 +434,7 @@ Base path `/api/v1`. JSON only. Auth via a stateless JWT access token (15 min, `
 ### 4.1 Auth
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/auth/register` | `{email, password, full_name}` → user + tokens |
+| POST | `/auth/register` | `{email, password, full_name}` → user + tokens. Password policy: 8 to 128 characters (shared with `/auth/password/change`); violations answer 422 with a string `detail` |
 | POST | `/auth/login` | `{email, password}` |
 | POST | `/auth/refresh` | Reads the httpOnly cookie. Rotates single-use per §3.9: revokes the presented token, issues a child in the same family. 401 `session_revoked` on replay (whole family revoked) or expiry |
 | POST | `/auth/logout` | Revokes the presented refresh token server-side and clears the cookie |

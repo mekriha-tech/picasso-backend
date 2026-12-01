@@ -106,7 +106,7 @@ def test_login_and_me_expose_flag(h, api):
 
 
 def test_register_user_object_has_flag_false(h, api):
-    r = api.post("/api/v1/auth/register", json={"email": "n@x.test", "password": "pw", "full_name": "N"})
+    r = api.post("/api/v1/auth/register", json={"email": "n@x.test", "password": "pw-12345", "full_name": "N"})
     assert r.status_code == 201 and r.json()["user"]["must_change_password"] is False
 
 
@@ -218,6 +218,46 @@ def test_weak_new_password_is_422(h, api):
     c = change(api, r, new="")
     assert c.status_code == 422 and isinstance(c.json()["detail"], str)
     assert fetch(h, User)[0].must_change_password is True
+
+
+TOO_SHORT = {"detail": "Password must be at least 8 characters"}
+TOO_LONG = {"detail": "Password must be at most 128 characters"}
+EMPTY = {"detail": "Password must not be empty"}
+
+
+@pytest.mark.parametrize(
+    "pw,expected",
+    [("", EMPTY), ("a" * 7, TOO_SHORT), ("a" * 129, TOO_LONG)],
+)
+def test_change_password_policy_rejects(h, api, pw, expected):
+    mk_user(h)
+    r = login(api)
+    c = change(api, r, new=pw)
+    assert c.status_code == 422 and c.json() == expected
+    assert fetch(h, User)[0].must_change_password is True
+
+
+@pytest.mark.parametrize("n", [8, 128])
+def test_change_password_policy_boundaries_accepted(h, api, n):
+    mk_user(h)
+    r = login(api)
+    assert change(api, r, new="b" * n).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "pw,expected",
+    [("", EMPTY), ("a" * 7, TOO_SHORT), ("a" * 129, TOO_LONG)],
+)
+def test_register_password_policy_rejects(h, api, pw, expected):
+    r = api.post("/api/v1/auth/register", json={"email": "n@x.test", "password": pw, "full_name": "N"})
+    assert r.status_code == 422 and r.json() == expected
+    assert fetch(h, User) == []
+
+
+@pytest.mark.parametrize("n", [8, 128])
+def test_register_password_policy_boundaries_accepted(h, api, n):
+    r = api.post("/api/v1/auth/register", json={"email": "n@x.test", "password": "c" * n, "full_name": "N"})
+    assert r.status_code == 201
 
 
 def test_same_password_rejected(h, api):

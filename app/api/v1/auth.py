@@ -64,6 +64,12 @@ async def register_user(
     response: Response, 
     db: AsyncSession = Depends(get_db)
 ):
+    # 0. Shared password policy (issue #46); same rule and copy as /auth/password/change
+    try:
+        password_change_service.validate_new_password(user_in.password)
+    except password_change_service.PasswordChangeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
     # 1. Fast-fail check for existing email
     result = await db.execute(select(User).where(User.email == user_in.email))
     if result.scalars().first():

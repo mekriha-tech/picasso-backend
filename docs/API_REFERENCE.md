@@ -117,8 +117,14 @@ frontend error-handling layer gets too invested in one shape or the other.
   Also sets the `refresh_token` cookie.
 - `400` → `{"detail": "Email already registered"}` (checked both pre-flight and via a DB
   constraint, so this is race-safe under concurrent identical registrations)
-- ⚠️ No password strength validation, no email format validation beyond Pydantic's `str` (not
-  `EmailStr`) — anything non-empty is accepted server-side right now.
+- `422` → string `detail` (not FastAPI's list shape), checked before the email lookup:
+  `{"detail": "Password must not be empty"}`,
+  `{"detail": "Password must be at least 8 characters"}` or
+  `{"detail": "Password must be at most 128 characters"}`.
+  **Behaviour change (decision on issue #46):** registration used to accept any non-empty password;
+  it now enforces 8 to 128 characters, the same rule as `/auth/password/change`. The signup form
+  should show the 8-character minimum.
+- ⚠️ No email format validation beyond Pydantic's `str` (not `EmailStr`).
 
 ### `POST /api/v1/auth/login`
 
@@ -181,11 +187,12 @@ password account, flagged or not.
 - `400` → `{"detail": "Current password is incorrect"}`
 - `400` → `{"detail": "This account has no password because it signs in with Google. Use Google sign-in instead."}`
   (account has no `password_hash`)
-- `422` → `{"detail": "New password must be different from your current password"}` or
-  `{"detail": "Password must not be empty"}`. Note these are string `detail`s, not FastAPI's
+- `422` → `{"detail": "New password must be different from your current password"}`,
+  `{"detail": "Password must not be empty"}`,
+  `{"detail": "Password must be at least 8 characters"}` or
+  `{"detail": "Password must be at most 128 characters"}`. Note these are string `detail`s, not FastAPI's
   list-shaped validation errors. A body missing a field gives the usual list-shaped 422.
-  ⚠️ The only password rule is "non-empty", identical to registration (which has no strength rules);
-  see the `needs-decision` issue on password policy.
+  Password policy: 8 to 128 characters, the same shared rule as `/auth/register`.
 - `401` → `{"detail": "Not authenticated"}` (missing/invalid token, or deactivated account)
 - Concurrent requests are serialised on the user row; the loser gets the `400` incorrect-password
   response.
