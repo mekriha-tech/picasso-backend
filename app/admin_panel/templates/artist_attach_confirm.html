@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Account already exists{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <h1>This email already has an account</h1>
+  <p><strong>{{ account.email }}</strong> ({{ account.full_name }}) is a regular account without an artist profile.
+    Nothing has been created yet.</p>
+  <p>You can add an artist profile to this account. Their password is <strong>not</strong> changed and they are
+    <strong>not</strong> forced to change it; they keep signing in as they do today and will see the artist features.
+    Their existing name and location are kept.</p>
+  <form method="post" enctype="multipart/form-data" action="/admin/artists/attach">
+    {{ csrf_field(request) }}
+    {% for name, value in values.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <p>Profile: <strong>{{ values.display_name }}</strong> &middot; {{ values.primary_medium }}</p>
+    <label>Profile photo (optional){% if had_photo %} &mdash; choose the file again, it was not kept{% endif %}
+      <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" {% if not storage_configured %}disabled{% endif %}>
+    </label>
+    <p><button type="submit">Add artist profile to this account</button>
+      <a href="/admin/artists/new">Cancel</a></p>
+  </form>
+{% endblock %}

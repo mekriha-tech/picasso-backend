@@ -148,12 +148,14 @@ async def artworks_list(
 @router.get("/artworks/new")
 async def artwork_new_form(
     request: Request,
+    artist_id: str = "",
     admin: User = Depends(get_session_admin_user),
     db: AsyncSession = Depends(get_db),
     storage: ImageStorage = Depends(get_image_storage),
 ):
     values = {name: "" for name in FORM_FIELDS}
     values["listing_type"] = ListingType.display.value
+    values["artist_id"] = artist_id  # e.g. linked from the Artists page
     return await _render_form(request, db, storage, values=values)
 
 

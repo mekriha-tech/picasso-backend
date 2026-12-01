@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Add artist{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <h1>Add artist</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if errors %}<p class="error">Please fix the highlighted fields.</p>{% endif %}
+  <p>Creates the artist's account and public profile. You will get a one-time temporary password to hand over personally.</p>
+  <form class="form-grid" method="post" enctype="multipart/form-data" action="/admin/artists/new">
+    {{ csrf_field(request) }}
+    {% include "artist_fields.html" %}
+    <label>Profile photo (optional)
+      <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" {% if not storage_configured %}disabled{% endif %}>
+      {% if not storage_configured %}<span class="field-error">Image storage is not configured on this server, so photos are disabled.</span>{% endif %}
+      {% if errors.photo %}<span class="field-error">{{ errors.photo }}</span>{% endif %}
+      <small>JPEG, PNG or WebP, up to 15 MB. Location data is removed.</small>
+    </label>
+    <button type="submit">Create artist</button>
+  </form>
+{% endblock %}

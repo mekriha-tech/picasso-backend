@@ -498,6 +498,34 @@ from the JSON API above:
     login/refresh/access tokens and revokes all refresh tokens. Guard rails: you can't deactivate
     or demote yourself, and the last active admin can't be demoted or deactivated (an error is
     shown on the detail page). Every change is recorded in `admin_audit_log`.
+  - `GET /admin/artists` - artist profiles with account email, artwork count, and links to
+    `/admin/artworks/new?artist_id=<profile id>` (preselects the artist) and to the bulk-upload page
+    `/admin/artists/{artist_profile_id}/bulk-artworks` (that page ships with the bulk-upload issue; the
+    link 404s until then).
+  - `GET/POST /admin/artists/new` (`multipart/form-data`) - add an artist. Fields: `email`, `full_name`,
+    `display_name`, `primary_medium` (required); `years_practising` (0-100), `statement`, `website_url`
+    (`https://` only), `instagram`, `location`, `photo` (one JPEG/PNG/WebP). In one transaction it creates a
+    `User` (`artist_status=approved`, active, random password hash, `must_change_password=true`), an
+    `ArtistProfile` (slug from `display_name`, `-2`, `-3`... on collision, `approved_at` set) and an audit row
+    `artist_created`. The photo is validated and re-encoded like artwork images (same error copy), stored as one
+    800px WebP at `<environment>/artists/<random>.webp`, and becomes `users.avatar_url`. If the DB write fails
+    after the upload, the uploaded object is deleted. Errors re-render the form: `422` validation / bad or
+    oversize image / email already has a profile, `503` photo given but storage not configured, `502` storage
+    failure; nothing is created in any of these cases.
+    The success response (`200`, `Cache-Control: no-store`) shows the **temporary password once**: 16 random
+    characters from `secrets`, no look-alikes (no `0 O o 1 l I i`). It is never logged, never stored in
+    plaintext, never in the audit log and cannot be shown again; the admin hands it to the artist personally
+    (no email delivery yet). Email matching is case-insensitive.
+  - Existing email that belongs to an account **without** a profile: the same POST returns a confirmation
+    page (nothing created) which posts to `POST /admin/artists/attach` (same fields; the photo must be chosen
+    again). Attaching adds an approved profile and sets `artist_status=approved`; it does **not** change the
+    password or `must_change_password`, keeps their name/location/photo (a photo is replaced only if supplied),
+    and writes audit `artist_profile_attached`. Refused with `422` if the account already has a profile, is
+    deactivated, or has an open artist application (review it under Applications instead).
+  - `POST /admin/users/{id}/reissue-password` - button on the user detail page for artist accounts (not for
+    yourself or deactivated accounts). Issues a new temporary password, sets `must_change_password=true`,
+    revokes every refresh token (`revoked_reason=password_reissued`), audit `temp_password_reissued`, and shows
+    the password once (`200`, `Cache-Control: no-store`). This is the recovery path until forgot-password exists.
   - `GET /admin/exhibitions` - all galleries (published or not) with kind, published state and
     count of publicly visible artworks (draft and deleted artworks are not counted); ordered by
     `sort_order`, then `created_at`, then id.

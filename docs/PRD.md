@@ -514,6 +514,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | POST | `/admin/applications/{id}/reject` | `{reason}` — emailed to the user |
 | GET/PATCH | `/admin/artworks` | Moderation |
 | POST | `/admin/auctions/{id}/cancel` · `/admin/bids/{id}/retract` | Rules 14, 9 |
+| HTML panel | `/admin/artists*` | Admin-created artists (account + profile + photo + one-time temporary password), attach a profile to an existing buyer, reissue a temporary password. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | CRUD | `/admin/exhibitions` · `/admin/testimonials` | Content. **Not built as JSON:** galleries are managed through the HTML admin panel (`/admin/exhibitions*`, see `docs/API_REFERENCE.md`); testimonials have no admin yet |
 
 ### 4.9 Background jobs
