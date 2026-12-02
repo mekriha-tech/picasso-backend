@@ -500,8 +500,37 @@ from the JSON API above:
     shown on the detail page). Every change is recorded in `admin_audit_log`.
   - `GET /admin/artists` - artist profiles with account email, artwork count, and links to
     `/admin/artworks/new?artist_id=<profile id>` (preselects the artist) and to the bulk-upload page
-    `/admin/artists/{artist_profile_id}/bulk-artworks` (that page ships with the bulk-upload issue; the
-    link 404s until then).
+    `/admin/artists/{artist_profile_id}/bulk-artworks`.
+  - **Bulk artworks** (all under `/admin/artists/{artist_profile_id}/bulk-artworks`; also linked from
+    `/admin/artworks`). Unknown artist redirects to `/admin/artists?error=`. POSTs need CSRF, are
+    `multipart/form-data`, need `Content-Length` (`411`) and are size-limited (`413`) before parsing.
+    - `GET/POST` (base path) - drag-and-drop or picker, field `files`, **at most 12 per request** (more:
+      `422`, nothing processed; send the rest as the next batch). Each file is validated and re-encoded
+      like any artwork image and becomes one `draft`, `display` artwork with that image as primary; the
+      title is the filename without extension, with `_`/`-` as spaces. The result page lists every file
+      with success or its exact error; a bad file never stops the others, and a failed file leaves no
+      draft and no image. A file whose title matches an existing draft of the artist (its current title,
+      or the one its original filename gave) is skipped with a warning unless `allow_duplicates` is
+      ticked. `503` if storage is not configured. Request limit 182 MB.
+    - `GET/POST .../review` - every draft of the artist with inline title, year, medium, dimensions,
+      width/height cm, category, listing type, price, description and a publish checkbox. Each row is
+      validated (same rules and messages as the edit form) and saved on its own; invalid rows are shown
+      with their errors (`422`) and keep what was typed. Publish runs after the row is saved and
+      enforces rules 8 and 10 with the usual publish messages; if it is refused the row stays a saved
+      draft.
+    - `GET .../csv`, `POST .../csv/preview` (field `file`), `POST .../csv/apply` - columns
+      `filename,title,year,medium,dimensions,width_cm,height_cm,category,listing_type,price,description`.
+      Only `filename` is required (header row required; unknown or repeated columns are refused).
+      UTF-8 with or without BOM, LF or CRLF, comma-separated, at most 512 KB and 500 rows. Rows match
+      **drafts** by original upload filename, case-insensitively. A blank cell keeps the current value
+      (`listing_type=display` with a blank price clears the price). Preview writes nothing and shows
+      changes and per-row problems (unknown filename, filename repeated in the file, several drafts with
+      that filename, extra cells, invalid values). Apply re-reads and re-validates the CSV and writes
+      only the clean rows; if the result no longer matches the preview it writes nothing and shows a new
+      preview (`409`). The import never publishes. Money is parsed as an exact decimal, never a float.
+    - Drafts keep their original filename (`artworks.original_filename`, admin-only: not a storage key,
+      not in any JSON response). Drafts not created by bulk upload have none and cannot be matched.
+      Slugs come from the first title (the filename) and do not change when the title is edited.
   - `GET/POST /admin/artists/new` (`multipart/form-data`) - add an artist. Fields: `email`, `full_name`,
     `display_name`, `primary_medium` (required); `years_practising` (0-100), `statement`, `website_url`
     (`https://` only), `instagram`, `location`, `photo` (one JPEG/PNG/WebP). In one transaction it creates a

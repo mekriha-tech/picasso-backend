@@ -6,6 +6,7 @@
     <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
   </nav>
   <h1>Artworks <a href="/admin/artworks/new" style="font-size:0.5em">+ New artwork</a></h1>
+  <p><a href="/admin/artists">Bulk upload artworks (choose an artist)</a></p>
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="get">
@@ -21,7 +22,7 @@
     {% for artwork, artist_display_name in artworks %}
       <tr>
         <td><a href="/admin/artworks/{{ artwork.id }}/edit">{{ artwork.title }}</a></td>
-        <td>{{ artist_display_name }}</td>
+        <td>{{ artist_display_name }} <small><a href="/admin/artists/{{ artwork.artist_id }}/bulk-artworks">bulk upload</a></small></td>
         <td>{{ artwork.listing_type.value }}</td>
         <td><span class="badge">{{ artwork.status.value }}</span></td>
         <td>
