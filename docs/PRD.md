@@ -504,10 +504,12 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | GET | `/studio/overview` | Stat cards + recent activity in one call |
 | GET | `/studio/artworks?listing_type=` | My Artworks, with filter chips |
 | POST | `/studio/artworks` | Create (draft) |
-| PATCH | `/studio/artworks/{id}` | Edit; also the listing-type cycle button. Enforces rules 8–9 |
+| GET | `/studio/artworks/{id}` | One of my artworks with all editable fields (edit form) |
+| PATCH | `/studio/artworks/{id}` | Edit; also the listing-type cycle button. Enforces rules 8–9. Sold or reserved: title, price and listing type are locked (409). `auction` is refused (422) until auctions exist |
 | POST | `/studio/artworks/{id}/publish` · `/unlist` | Status transitions |
-| DELETE | `/studio/artworks/{id}` | Soft delete; blocked once bids exist |
-| POST | `/studio/artworks/{id}/images` | Direct-to-S3: returns a presigned PUT, client uploads, then confirms |
+| DELETE | `/studio/artworks/{id}` | Soft delete; blocked (409) when reserved or sold, and once bids exist |
+| POST | `/studio/artworks/{id}/images` | Multipart, several files, processed server-side (EXIF strip, WebP full and preview; 15 MB, 40 MP, 12 per artwork). **Changed from presigned direct-to-S3** (issue #42): a presigned PUT would bypass processing |
+| GET / PUT / POST / DELETE | `/studio/artworks/{id}/images` · `/images/order` · `/images/{image_id}/primary` · `/images/{image_id}` | List, reorder, set primary, delete |
 | POST | `/studio/artworks/{id}/auction` | Create auction `{starting_price, reserve_price, bid_increment, starts_at, ends_at}` |
 | PATCH | `/studio/auctions/{id}` | Editable only while `bid_count = 0` |
 | GET | `/studio/auctions` · `/studio/orders` · `/studio/exhibitions` | The remaining studio tabs |

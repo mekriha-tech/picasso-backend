@@ -37,6 +37,11 @@ wishlist, or notification model/endpoint in the codebase.
 | POST | `/api/v1/auth/password/forgot` · `/reset` | 🚧 not built — needs an email-provider decision first |
 | GET / PATCH | `/api/v1/me/artist-profile` | ✅ (approved artists, see §3) |
 | PUT | `/api/v1/me/artist-profile/photo` | ✅ (see §3) |
+| GET | `/api/v1/studio/overview` | ✅ (approved artists, see §3) |
+| GET / POST | `/api/v1/studio/artworks` | ✅ (see §3) |
+| GET / PATCH / DELETE | `/api/v1/studio/artworks/{id}` | ✅ (see §3) |
+| POST | `/api/v1/studio/artworks/{id}/publish` · `/unlist` | ✅ (see §3) |
+| GET / POST / PUT / DELETE | `/api/v1/studio/artworks/{id}/images*` | ⚠️ multipart upload instead of PRD's original presigned PUT (see §3) |
 | GET / POST | `/api/v1/me/artist-application` | ✅ (see §3) |
 | PUT / DELETE | `/api/v1/me/artist-application/works/{slot}` | ✅ (see §3) |
 | POST | `/api/v1/me/artist-application/submit` | ✅ (see §3) |
@@ -53,7 +58,7 @@ wishlist, or notification model/endpoint in the codebase.
 | GET | `/api/v1/exhibitions` | ✅ (see §3) |
 | GET | `/api/v1/exhibitions/{slug}` | ✅ (see §3) |
 | *JSON `/api/v1/admin/exhibitions` CRUD* | galleries are managed in the HTML panel only | 🚧 not built |
-| *everything else in PRD §4.3–§4.9* | auctions, orders, wishlist, studio | 🚧 not built |
+| *everything else in PRD §4.3–§4.9* | auctions, orders, wishlist, studio auctions/orders/exhibitions tabs | 🚧 not built |
 
 Login is real now: `POST /auth/login` with `{email, password}` returns the same shape as
 `/register` (user + access token + refresh cookie). `GET /auth/me` returns the current user
@@ -303,6 +308,121 @@ photo is untouched.
 - `422` `{"detail": "That file is not a valid JPEG, PNG or WebP image."}` (missing `file` part: FastAPI's list-shaped `422`)
 - `502` `{"detail": "Could not store the image."}`
 - `503` `{"detail": "Image storage is not configured."}`
+
+### Artist Studio (`/studio/*`, Bearer auth, approved artists only)
+
+An artist manages her own artworks. The artist is always the caller (from the token); no request
+field can name another one. Auctions are not built (Phase 4).
+
+**Errors on every studio route:** `401` `Not authenticated` (also deactivated accounts),
+`403` `password_change_required`, `403` `Artist access required` (buyer, pending or rejected),
+`404` `Artist profile not found`. On routes with an artwork id: `404` `Artwork not found` for an
+unknown, soft-deleted **or another artist's** id (never 403).
+
+An artwork whose status is `removed` (set by a moderator) can be read, but every change to it or
+its images answers `409` `This artwork has been removed and can't be changed.`
+
+#### Shapes
+
+Card (`StudioArtworkCard`):
+
+```json
+{"id": "uuid", "title": "Blue Hour", "slug": "blue-hour", "listing_type": "sale",
+ "status": "draft", "primary_image_url": null, "created_at": "2026-11-30T10:00:00Z"}
+```
+
+Full artwork (`StudioArtworkOut`; money and centimetres are strings or null):
+
+```json
+{"id": "uuid", "slug": "blue-hour", "title": "Blue Hour", "description": null, "year": 2024,
+ "medium": "Oil on canvas", "dimensions": "60 x 90 cm", "width_cm": "60.00",
+ "height_cm": "90.00", "category": "Landscape", "listing_type": "sale", "price": "16000.00",
+ "status": "draft", "sold": false, "primary_image_url": null,
+ "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}
+```
+
+#### Overview and list
+
+- `GET /api/v1/studio/overview` -> `200`
+  `{"total": 6, "by_status": {"draft": 5, "published": 1, "reserved": 0, "sold": 0, "unlisted": 0,
+  "removed": 0}, "by_listing_type": {"sale": 1, "auction": 0, "display": 5}, "recent": [card, ...]}`.
+  `recent` is the 5 newest. Soft-deleted artworks are never counted.
+- `GET /api/v1/studio/artworks?listing_type=&limit=&cursor=` -> `200`
+  `{"items": [card, ...], "next_cursor": "..." | null}`. Newest first, every status except
+  soft-deleted. `listing_type` is `sale`, `auction` or `display`; `limit` 1 to 100 (default 24).
+  `400` `Invalid cursor`; `422` for a bad `listing_type` or `limit`.
+
+#### Create, read, edit, delete
+
+Body of create and PATCH, all optional except `title` on create:
+`title` (max 200), `description` (max 10000), `year` (integer), `medium` (max 200),
+`dimensions` (max 200), `width_cm`, `height_cm`, `category` (max 100), `listing_type`
+(`sale` or `display`; create defaults to `display`), `price`. `width_cm`, `height_cm` and `price`
+are **strings** (`"16000.00"`, at most 2 decimals, greater than 0); a JSON number is rejected.
+Unknown keys, including `status`, `sold`, `sold_price`, `is_featured`, `artist_id` and `slug`, are
+ignored.
+
+- `POST /api/v1/studio/artworks` -> `201` full artwork, always `status: "draft"`.
+- `GET /api/v1/studio/artworks/{id}` -> `200` full artwork (any status except soft-deleted).
+  Images come from `.../images`.
+- `PATCH /api/v1/studio/artworks/{id}` -> `200` full artwork. Only the keys sent change; null or
+  blank clears an optional field. The slug never changes. Changing `listing_type` to `display`
+  without sending `price` clears the price.
+  - `409` `Sold or reserved artworks can't change title, price or listing type.` Applies when the
+    artwork is `reserved`, `sold`, or has `sold: true`, and a **different** value is sent;
+    re-sending the current values is fine.
+- `DELETE /api/v1/studio/artworks/{id}` -> `204` (soft delete). `409`
+  `Sold artworks can't be deleted.` or
+  `Reserved artworks can't be deleted until the reservation is released.`
+
+Validation errors on create and PATCH are `422` `{"detail": {"<field>": ["<message>"]}}`, for
+example `{"detail": {"price": ["A price is required for items listed for sale."]}}`. Messages:
+`Give the artwork a title.`, `Choose a listing type.`,
+`Auction listings can't be created here yet.` (on `listing_type`),
+`A price is required for items listed for sale.`, `Items on display only can't have a price.`,
+`Price must be a number.`, `Price must be greater than 0.`,
+`Price can have at most 2 decimal places.` (likewise `Width`, `Height`),
+`Year must be between 1000 and <next year>.`, length limits, and, for a published artwork that
+would lose `year` or `medium`,
+`Artwork needs a title, year, and medium before it can be published.` A wrong JSON type (such as a
+numeric `price`) gets FastAPI's list-shaped `422`.
+
+#### Publish and unlist (no body)
+
+- `POST /api/v1/studio/artworks/{id}/publish` -> `200` full artwork. From `draft` or `unlisted`
+  only (`409` `Only draft or unlisted artworks can be published.`). PRD rule 10 failures are `409`
+  `Artwork needs a title, year, and medium before it can be published.` or
+  `Artwork needs at least one image before it can be published.`
+- `POST /api/v1/studio/artworks/{id}/unlist` -> `200` full artwork. From `published` only
+  (`409` `Only published artworks can be unlisted.`).
+
+#### Studio images
+
+Same processing, limits, `ArtworkImageOut` shape and error copy as the admin image routes below.
+**Deviation from PRD 4.7:** upload is multipart through the API, not a presigned direct-to-storage
+PUT, because every image must pass server-side processing (EXIF strip, WebP full and preview).
+
+- `GET /api/v1/studio/artworks/{id}/images` -> `200` `list[ArtworkImageOut]`.
+- `POST /api/v1/studio/artworks/{id}/images` -> `201`. `multipart/form-data` with one or more
+  parts named **`files`** (up to 12) and an optional `alt_text` applied to all of them. Files are
+  processed in order and one bad file does not block the others:
+
+  ```json
+  {"uploaded": ["ArtworkImageOut, ..."],
+   "failed": [{"index": 1, "filename": "p1.jpg", "status": 422,
+               "detail": "That file is not a valid JPEG, PNG or WebP image."}]}
+  ```
+
+  If **no** file was stored, the response is the first file's error status with
+  `{"detail": "..."}`: `413` (over 15 MB or 40 megapixels), `422` (not a valid image),
+  `409` `An artwork can have at most 12 images.`, `502` `Could not store the image.`
+  Also `422` `Upload at most 12 images at a time.` and `503` `Image storage is not configured.`
+- `PUT /api/v1/studio/artworks/{id}/images/order` body `{"image_ids": ["uuid", ...]}` -> `200`
+  list; `422` unless every image is listed exactly once.
+- `POST /api/v1/studio/artworks/{id}/images/{image_id}/primary` -> `200` list.
+- `DELETE /api/v1/studio/artworks/{id}/images/{image_id}` -> `204`. `409`
+  `Artwork needs at least one image while it is published, reserved or sold.`; `502` (retry is safe).
+- `404` `Image not found` for an image id that is not on that artwork.
 
 ### Artist applications (`/me/artist-application*`)
 
@@ -634,7 +754,7 @@ All params optional.
   today that means these two sorts return **no results at all**, since every artwork so far is
   `listing_type='display'`, which per the `display_has_no_price` CHECK constraint always has
   `price = NULL`. This isn't a bug; it'll start returning real results once `sale`-listing
-  artworks exist (Studio work, not yet built).
+  artworks exist (artists can create them in the Studio).
 - `min_price`/`max_price`: numeric strings; non-numeric or non-finite (`NaN`/`Infinity`) → `400`
 - `q`: plain `ILIKE '%...%'` on `title`, nothing fancier
 - `limit`: default 24, max 100
@@ -680,8 +800,8 @@ and the full `images` array (`url`, `alt_text`, `sort_order`, `is_primary`) inst
 
 No params. Powers the homepage.
 - `200` → `{ "sale": [...up to 3 cards], "auction": [...up to 3], "display": [...up to 3] }`,
-  each ordered newest-first. `sale`/`auction` are empty arrays today — nothing creates those
-  listing types yet (Studio/auction work, not built) — that's correct, not a bug.
+  each ordered newest-first. `sale`/`auction` stay empty until artists publish `sale` works (Studio) or
+  auctions are built — that's correct, not a bug.
 
 #### `GET /api/v1/artists?limit=&cursor=`
 
@@ -813,8 +933,8 @@ for what's actually done and for the Bearer-auth gap above.
 8. ✅ `artist_profiles`, `artworks`, `artwork_images` tables (PRD §3.3, §3.5)
 9. ✅ Public catalogue: `GET /artworks`, `/artworks/{slug}`, `/artworks/featured`, `/artists`,
    `/artists/{slug}` — home/explore/detail pages can go live against real data now. `sale`/
-   `auction` listings and price sorting won't have real data until Studio (Phase 3) lets an
-   artist create something other than a `display` listing.
+   `auction` listings and price sorting won't have real data until artists publish `sale` works
+   in the Studio (auction listings need Phase 4).
 10. ✅ `artist_applications` + `application_works` tables (PRD §3.4); `/me/artist-application*`
     endpoints (rules 1–3)
 11. ✅ Admin review queue: `/admin/applications*` (rule 5–6, including the three-draft-artwork
@@ -823,8 +943,9 @@ for what's actually done and for the Bearer-auth gap above.
     rule 10 enforced before anything can become publicly visible.
 
 ### Phase 3 — Studio
-12. `/studio/artworks` CRUD, `/publish`, `/unlist`, listing-type rules 8–9
-13. `/studio/artworks/{id}/images` presigned-upload flow
+12. ✅ `/studio/overview`, `/studio/artworks` CRUD, `/publish`, `/unlist`, listing-type rule 8
+    (rule 9 needs auctions)
+13. ✅ `/studio/artworks/{id}/images` (multipart, server-side processing; not presigned)
 
 ### Phase 4 — Auctions & bidding
 14. `auctions` + `bids` tables (PRD §3.6)
@@ -863,7 +984,7 @@ for what's actually done and for the Bearer-auth gap above.
   `/artworks/{slug}`, `/artworks/featured` (homepage), `/artists`, `/artists/{slug}`. No auth
   needed on any of these. Right now there's a handful of real published artworks under one
   artist to build against on the live deployment; `sale`/`auction` listings and price-sorted
-  results will stay empty until Studio work lands, so don't build the "for sale" / "live auction"
+  results stay empty until artists publish `sale` works, so don't build the "for sale" / "live auction"
   sections expecting real data yet — `display`-listing browsing is what's real today.
   `GET /testimonials` is real now (see §3); `/exhibitions` and `/exhibitions/{slug}` are real too (see §3): one button per gallery from the
   list, vendor galleries render `vr_tour_url` in an iframe, first-party ones render a 3D room from
