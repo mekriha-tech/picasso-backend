@@ -458,6 +458,17 @@
       },
       "ArtistCardOut": {
         "properties": {
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
           "cover_image_url": {
             "anyOf": [
               {
@@ -491,6 +502,7 @@
           "display_name",
           "primary_medium",
           "cover_image_url",
+          "avatar_url",
           "is_featured"
         ],
         "title": "ArtistCardOut",
@@ -502,6 +514,17 @@
             "format": "date-time",
             "title": "Approved At",
             "type": "string"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
           },
           "cover_image_url": {
             "anyOf": [
@@ -592,6 +615,7 @@
           "display_name",
           "primary_medium",
           "cover_image_url",
+          "avatar_url",
           "is_featured",
           "statement",
           "years_practising",
@@ -619,6 +643,197 @@
           "display_name"
         ],
         "title": "ArtistEmbed",
+        "type": "object"
+      },
+      "ArtistProfileOut": {
+        "properties": {
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "cover_image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image Url"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "instagram": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instagram"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "primary_medium": {
+            "title": "Primary Medium",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "website_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website Url"
+          },
+          "years_practising": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Years Practising"
+          }
+        },
+        "required": [
+          "display_name",
+          "slug",
+          "primary_medium",
+          "years_practising",
+          "statement",
+          "website_url",
+          "instagram",
+          "location",
+          "avatar_url",
+          "cover_image_url"
+        ],
+        "title": "ArtistProfileOut",
+        "type": "object"
+      },
+      "ArtistProfileUpdate": {
+        "description": "Partial update: only the keys sent are changed. `slug` (and any other unknown key) is\nignored. A null or blank optional field clears it.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "instagram": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instagram"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "primary_medium": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Medium"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "website_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website Url"
+          },
+          "years_practising": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Years Practising"
+          }
+        },
+        "title": "ArtistProfileUpdate",
         "type": "object"
       },
       "ArtworkCardOut": {
@@ -1021,6 +1236,33 @@
           "status"
         ],
         "title": "ArtworkStatusUpdate",
+        "type": "object"
+      },
+      "AvatarOut": {
+        "properties": {
+          "avatar_url": {
+            "title": "Avatar Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "avatar_url"
+        ],
+        "title": "AvatarOut",
+        "type": "object"
+      },
+      "Body_replace_my_artist_photo_api_v1_me_artist_profile_photo_put": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_replace_my_artist_photo_api_v1_me_artist_profile_photo_put",
         "type": "object"
       },
       "Body_upload_artwork_image_route_api_v1_admin_artworks__artwork_id__images_post": {
@@ -3639,6 +3881,122 @@
         "summary": "Set My Application Work",
         "tags": [
           "Artist Application"
+        ]
+      }
+    },
+    "/api/v1/me/artist-profile": {
+      "get": {
+        "operationId": "get_my_artist_profile_api_v1_me_artist_profile_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtistProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get My Artist Profile",
+        "tags": [
+          "Artist Profile"
+        ]
+      },
+      "patch": {
+        "operationId": "update_my_artist_profile_api_v1_me_artist_profile_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtistProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtistProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update My Artist Profile",
+        "tags": [
+          "Artist Profile"
+        ]
+      }
+    },
+    "/api/v1/me/artist-profile/photo": {
+      "put": {
+        "operationId": "replace_my_artist_photo_api_v1_me_artist_profile_photo_put",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_replace_my_artist_photo_api_v1_me_artist_profile_photo_put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace My Artist Photo",
+        "tags": [
+          "Artist Profile"
         ]
       }
     },

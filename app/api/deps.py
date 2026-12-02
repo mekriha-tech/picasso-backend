@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -8,7 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import decode_access_token
 from app.db.session import get_db
-from app.models.user import User
+from app.models.artist_profile import ArtistProfile
+from app.models.user import ArtistStatus, User
 
 # auto_error=False so a missing header raises our own 401 body instead of FastAPI's
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -87,3 +89,35 @@ async def get_current_admin_user(
     if not current_user.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
     return current_user
+
+
+ARTIST_ACCESS_REQUIRED = "Artist access required"
+ARTIST_PROFILE_NOT_FOUND = "Artist profile not found"
+
+
+@dataclass(frozen=True)
+class ApprovedArtist:
+    user: User
+    profile: ArtistProfile
+
+
+async def require_approved_artist(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ApprovedArtist:
+    """Gate for every artist-owned endpoint (`/me/artist-profile*`, later `/studio/*`).
+
+    Authentication, deactivation and the must_change_password block all come from
+    `get_current_user` (401 / 403 password_change_required). Then: 403 `Artist access required`
+    unless artist_status is approved, 404 if the approved user has no profile row. The profile
+    returned is always the caller's own (looked up by user id), so handlers can never be pointed
+    at another artist's data through an id in the URL or body.
+    """
+    if current_user.artist_status != ArtistStatus.approved:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ARTIST_ACCESS_REQUIRED)
+    profile = (
+        await db.execute(select(ArtistProfile).where(ArtistProfile.user_id == current_user.id))
+    ).scalars().first()
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ARTIST_PROFILE_NOT_FOUND)
+    return ApprovedArtist(user=current_user, profile=profile)
