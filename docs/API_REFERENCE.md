@@ -25,6 +25,7 @@ wishlist, or notification model/endpoint in the codebase.
 | --- | --- | --- |
 | POST | `/api/v1/auth/register` | ✅ |
 | POST | `/api/v1/auth/login` | ✅ |
+| POST | `/api/v1/auth/google` | ✅ (see §3; `503` until `GOOGLE_CLIENT_ID` is set) |
 | GET | `/api/v1/auth/me` | ✅ |
 | POST | `/api/v1/auth/refresh` | ✅ |
 | POST | `/api/v1/auth/logout` | ✅ |
@@ -138,6 +139,46 @@ frontend error-handling layer gets too invested in one shape or the other.
   unknown, the password is wrong, the account has no password at all (OAuth-only), or the account
   has been deactivated by an admin. None of those cases are distinguishable from the response, on
   purpose.
+
+### `POST /api/v1/auth/google`
+
+Sign up or log in with Google. The frontend gets an **ID token** from Google Identity Services
+("Sign in with Google" button) and posts it here. No client secret or redirect is involved.
+
+```jsonc
+// Request
+{ "id_token": "eyJhbGciOiJSUzI1NiIs..." }
+```
+- `200` → same shape as `/login` (`user`, `access_token`, `token_type`), sets the `refresh_token`
+  cookie. New and returning users get the same `200`; there is no "created" flag.
+- `401` → `{"detail": "Google sign-in failed"}` - bad signature, wrong audience or issuer, expired
+  or malformed token, or Google has not verified the email.
+- `401` → `{"detail": "Invalid email or password"}` - the account is deactivated (deliberately the
+  same copy as `/login`; show a generic "could not sign you in").
+- `422` → FastAPI's list shape: `id_token` missing, empty or longer than 8192 characters.
+- `503` → `{"detail": "Google sign-in is not configured"}` (the server has no `GOOGLE_CLIENT_ID`)
+  or `{"detail": "Google sign-in is temporarily unavailable"}` (Google's public keys could not be
+  fetched; safe to retry).
+
+Account rules:
+- **New email:** creates a non-admin account with no password, the email marked verified, and name
+  and avatar from Google.
+- **Existing email** (case-insensitive): signs in to that account, never a duplicate. Name is not
+  changed; `avatar_url` is filled only if empty. The email is marked verified. An admin's password,
+  or one on an already verified account, keeps working and sessions survive.
+- **Existing non-admin password account whose email was never verified** (this includes every
+  account made with `/register`, which does not verify email): on the first Google sign-in the
+  password is removed and all earlier refresh sessions are revoked; the session returned by this
+  call works. Afterwards `/login` answers the generic `401` and `/auth/password/change` the "signs
+  in with Google" `400`. There is no forgot-password flow, so the user keeps using Google. Nothing
+  in the response says this happened.
+- **Account with an admin-issued temporary password** (`must_change_password: true`): the
+  temporary password is removed, the flag cleared, and earlier refresh sessions revoked. Password
+  login then fails with the generic error until an admin reissues a temporary password.
+- Admins can use it for their existing account; it never grants admin. The HTML admin panel still
+  requires a password.
+- A Google-only account gets the generic `401` from `/login` and the "signs in with Google" `400`
+  from `/auth/password/change`.
 
 ### `GET /api/v1/auth/me`
 
@@ -818,6 +859,6 @@ for what's actually done and for the Bearer-auth gap above.
   `GET /testimonials` is real now (see §3); `/exhibitions` and `/exhibitions/{slug}` are real too (see §3): one button per gallery from the
   list, vendor galleries render `vr_tour_url` in an iframe, first-party ones render a 3D room from
   `artworks`.
-- Social login buttons (Apple/Google/Facebook), if they're in your designs, aren't backed by
-  anything — there's no OAuth flow in the PRD or this codebase. Worth a separate conversation
-  before wiring those up to anything real.
+- Google sign-in is backed by `POST /api/v1/auth/google` (§3). The OAuth client ID the
+  frontend uses must be the same one set as `GOOGLE_CLIENT_ID` on the server. Apple and
+  Facebook buttons are **not** backed by anything.
