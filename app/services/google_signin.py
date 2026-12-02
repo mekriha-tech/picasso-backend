@@ -4,6 +4,10 @@
   `users.email` is CITEXT, so the match is case-insensitive.
 - An account still holding an admin-issued temporary password (`must_change_password`) loses that
   password and the flag, and every earlier session is revoked.
+- Same treatment for a non-admin password account whose email was never verified (#53, option B):
+  registration does not prove ownership, so someone else may have set that password. Admins are
+  exempt (the HTML admin panel needs a password). Linking sets `email_verified_at`, so this happens
+  at most once.
 - Nothing here ever sets `is_admin`.
 """
 import uuid
@@ -84,9 +88,12 @@ async def sign_in(
         await db.rollback()
         raise AccountDeactivatedError()
 
-    if user.must_change_password:
-        # The temporary password was handed over by hand, so it is the weakest credential: drop it
-        # and anything opened with it.
+    unproven_password = (
+        user.password_hash is not None and user.email_verified_at is None and not user.is_admin
+    )
+    if user.must_change_password or unproven_password:
+        # A temporary password was handed over by hand, and an unverified one may belong to whoever
+        # registered the address first: drop it and anything opened with it.
         user.password_hash = None
         user.must_change_password = False
         await db.execute(

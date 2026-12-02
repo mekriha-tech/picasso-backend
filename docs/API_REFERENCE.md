@@ -164,7 +164,14 @@ Account rules:
 - **New email:** creates a non-admin account with no password, the email marked verified, and name
   and avatar from Google.
 - **Existing email** (case-insensitive): signs in to that account, never a duplicate. Name is not
-  changed; `avatar_url` is filled only if empty. An existing password keeps working.
+  changed; `avatar_url` is filled only if empty. The email is marked verified. An admin's password,
+  or one on an already verified account, keeps working and sessions survive.
+- **Existing non-admin password account whose email was never verified** (this includes every
+  account made with `/register`, which does not verify email): on the first Google sign-in the
+  password is removed and all earlier refresh sessions are revoked; the session returned by this
+  call works. Afterwards `/login` answers the generic `401` and `/auth/password/change` the "signs
+  in with Google" `400`. There is no forgot-password flow, so the user keeps using Google. Nothing
+  in the response says this happened.
 - **Account with an admin-issued temporary password** (`must_change_password: true`): the
   temporary password is removed, the flag cleared, and earlier refresh sessions revoked. Password
   login then fails with the generic error until an admin reissues a temporary password.

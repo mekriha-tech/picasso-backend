@@ -185,7 +185,10 @@ def test_password_login_for_google_only_account_is_generic(h, api, google):
 # ---------- linking ----------
 
 def test_links_existing_password_account_case_insensitively(h, api, google):
-    existing = mk_user(h, "Mixed.Case@x.test", avatar_url="https://cdn.test/mine.jpg")
+    existing = mk_user(
+        h, "Mixed.Case@x.test", avatar_url="https://cdn.test/mine.jpg",
+        email_verified_at=datetime(2025, 1, 2, tzinfo=timezone.utc),
+    )
     assert password_login(api, "mixed.case@x.test").status_code == 200
     google.add(email="mixed.CASE@X.test")
     r = sign_in(api)
@@ -193,7 +196,7 @@ def test_links_existing_password_account_case_insensitively(h, api, google):
     [user] = fetch(h, User)
     assert user.full_name == "Existing" and user.avatar_url == "https://cdn.test/mine.jpg"
     assert user.email == "Mixed.Case@x.test" and user.email_verified_at is not None
-    # a password the user chose keeps working, and existing sessions survive
+    # on a verified account the password keeps working, and existing sessions survive
     assert password_login(api, "Mixed.Case@x.test").status_code == 200
     assert all(t.revoked_at is None for t in fetch(h, RefreshToken))
 
@@ -226,6 +229,96 @@ def test_admin_created_artist_temporary_password_is_invalidated(h, api, google):
     assert rows[hash_token(r.cookies["refresh_token"])].revoked_at is None
     # the new session is not restricted by the forced-change gate
     assert api.get("/api/v1/auth/sessions", headers=bearer(r)).status_code == 200
+
+
+# ---------- leftover credentials on unverified accounts (#53, option B) ----------
+
+def old_session(api, email="a@x.test"):
+    """Password-login before the Google sign-in; returns that session's refresh cookie."""
+    r = password_login(api, email)
+    assert r.status_code == 200, r.text
+    cookie = r.cookies["refresh_token"]
+    api.cookies.clear()
+    return cookie
+
+
+def live_sessions(api, r):
+    """The caller's unrevoked sessions, as seen with the access token of sign-in `r`. (A live
+    /auth/refresh is not exercised: SQLite returns naive expiry timestamps.)"""
+    res = api.get("/api/v1/auth/sessions", headers=bearer(r))
+    assert res.status_code == 200, res.text
+    return res.json()["items"]
+
+
+def test_linking_unverified_password_account_removes_password_and_sessions(h, api, google):
+    existing = mk_user(h)  # anyone could have registered this address
+    first, second = old_session(api), old_session(api)
+    google.add()
+    r = sign_in(api)
+    assert r.status_code == 200 and r.json()["user"]["id"] == str(existing.id)
+    assert r.json()["user"]["must_change_password"] is False
+    new = r.cookies["refresh_token"]
+    [user] = fetch(h, User)
+    assert user.password_hash is None and user.must_change_password is False
+    assert user.email_verified_at is not None
+    rows = {t.token_hash: t for t in fetch(h, RefreshToken)}
+    for cookie in (first, second):
+        assert rows[hash_token(cookie)].revoked_at is not None
+        assert rows[hash_token(cookie)].revoked_reason == "google_link"
+    assert rows[hash_token(new)].revoked_at is None
+    old = password_login(api)
+    assert old.status_code == 401 and old.json() == GENERIC_LOGIN
+    [current] = live_sessions(api, r)
+    assert current["is_current"] is True
+    api.cookies.clear()
+    replay = api.post("/api/v1/auth/refresh", headers={"Cookie": f"refresh_token={first}"})
+    assert replay.status_code == 401
+    assert {t.token_hash: t for t in fetch(h, RefreshToken)}[hash_token(new)].revoked_at is None
+
+
+def test_later_google_sign_in_does_not_revoke_again(h, api, google):
+    mk_user(h)
+    google.add()
+    first = sign_in(api)
+    verified_at = fetch(h, User)[0].email_verified_at
+    assert sign_in(api).status_code == 200
+    assert fetch(h, User)[0].email_verified_at == verified_at
+    assert len(fetch(h, RefreshToken)) == 2
+    assert all(t.revoked_at is None for t in fetch(h, RefreshToken))
+    assert first.status_code == 200
+
+
+def test_linking_verified_password_account_keeps_password_and_sessions(h, api, google):
+    mk_user(h, email_verified_at=datetime(2025, 1, 2, tzinfo=timezone.utc))
+    cookie = old_session(api)
+    google.add()
+    r = sign_in(api)
+    assert r.status_code == 200 and len(live_sessions(api, r)) == 2
+    rows = {t.token_hash: t for t in fetch(h, RefreshToken)}
+    assert rows[hash_token(cookie)].revoked_at is None
+    assert password_login(api).status_code == 200
+
+
+def test_linking_unverified_admin_keeps_password_and_sessions(h, api, google):
+    mk_user(h, is_admin=True)  # the HTML admin panel needs the password
+    cookie = old_session(api)
+    google.add()
+    r = sign_in(api)
+    assert r.status_code == 200 and len(live_sessions(api, r)) == 2
+    [user] = fetch(h, User)
+    assert user.password_hash and user.is_admin is True and user.email_verified_at is not None
+    rows = {t.token_hash: t for t in fetch(h, RefreshToken)}
+    assert rows[hash_token(cookie)].revoked_at is None
+    assert password_login(api).status_code == 200
+
+
+def test_linking_google_only_account_revokes_nothing(h, api, google):
+    mk_user(h, password=None)
+    google.add()
+    first, second = sign_in(api), sign_in(api)
+    assert first.status_code == 200 and second.status_code == 200
+    assert fetch(h, User)[0].password_hash is None
+    assert all(t.revoked_at is None for t in fetch(h, RefreshToken))
 
 
 # ---------- refusals ----------
