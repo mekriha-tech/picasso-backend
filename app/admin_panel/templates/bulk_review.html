@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Review drafts: {{ artist_name }}{% endblock %}
+{% block body %}
+  {% include "bulk_nav.html" %}
+  <h1>Draft artworks of {{ artist_name }}</h1>
+  {% if summary %}
+    <p class="notice">Saved {{ summary.saved }}, published {{ summary.published }}.</p>
+    {% if summary.failed %}<p class="error">{{ summary.failed }} row(s) have problems, shown below.</p>{% endif %}
+  {% endif %}
+  {% for e in other_errors %}<p class="error">{{ e }}</p>{% endfor %}
+
+  {% if rows %}
+    <p>Publishing needs a title, year, medium and an image. A price is required for sale and not allowed for display.</p>
+    <form method="post" enctype="multipart/form-data" action="{{ base }}/review">
+      {{ csrf_field(request) }}
+      <div style="overflow-x:auto">
+        <table>
+          <tr><th>Photo</th><th>Title</th><th>Year</th><th>Medium</th><th>Dimensions</th><th>Width cm</th><th>Height cm</th><th>Category</th><th>Listing</th><th>Price (INR)</th><th>Description</th><th>Publish</th></tr>
+          {% for row in rows %}
+            {% set id = row.artwork.id %}
+            {% set v = row["values"] %}
+            <tr>
+              <td>
+                <input type="hidden" name="artwork_id" value="{{ id }}">
+                {% if row.thumbnail %}<img src="{{ row.thumbnail }}" alt="" width="80">{% endif %}
+                <div><small>{{ row.artwork.original_filename or "" }}</small></div>
+                <a href="/admin/artworks/{{ id }}/edit">edit</a>
+                {% for e in row.errors %}<span class="field-error">{{ e }}</span>{% endfor %}
+              </td>
+              <td><input name="{{ id }}-title" value="{{ v.title }}" size="20"></td>
+              <td><input name="{{ id }}-year" value="{{ v.year }}" size="4" inputmode="numeric"></td>
+              <td><input name="{{ id }}-medium" value="{{ v.medium }}" size="14"></td>
+              <td><input name="{{ id }}-dimensions" value="{{ v.dimensions }}" size="12"></td>
+              <td><input name="{{ id }}-width_cm" value="{{ v.width_cm }}" size="6" inputmode="decimal"></td>
+              <td><input name="{{ id }}-height_cm" value="{{ v.height_cm }}" size="6" inputmode="decimal"></td>
+              <td><input name="{{ id }}-category" value="{{ v.category }}" size="10"></td>
+              <td>
+                <select name="{{ id }}-listing_type">
+                  {% for lt in listing_types %}<option value="{{ lt }}" {% if v.listing_type == lt %}selected{% endif %}>{{ lt }}</option>{% endfor %}
+                </select>
+              </td>
+              <td><input name="{{ id }}-price" value="{{ v.price }}" size="10" inputmode="decimal"></td>
+              <td><textarea name="{{ id }}-description" rows="2" cols="24">{{ v.description }}</textarea></td>
+              <td><input type="checkbox" name="{{ id }}-publish" aria-label="Publish"></td>
+            </tr>
+          {% endfor %}
+        </table>
+      </div>
+      <p><button type="submit">Save all</button></p>
+    </form>
+  {% else %}
+    <p>No drafts. <a href="{{ base }}">Upload photos</a>.</p>
+  {% endif %}
+{% endblock %}

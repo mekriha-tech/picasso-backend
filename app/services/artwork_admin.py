@@ -57,6 +57,27 @@ def _decimal(raw: dict, name: str, errors: dict, label: str, max_value: Decimal)
     return number.quantize(Decimal("0.01"))
 
 
+def form_values(artwork: Artwork) -> dict[str, str]:
+    """An artwork's editable fields as the strings `clean_artwork_form` accepts."""
+
+    def s(v):
+        return "" if v is None else str(v)
+
+    return {
+        "artist_id": str(artwork.artist_id),
+        "title": s(artwork.title),
+        "year": s(artwork.year),
+        "medium": s(artwork.medium),
+        "dimensions": s(artwork.dimensions),
+        "width_cm": s(artwork.width_cm),
+        "height_cm": s(artwork.height_cm),
+        "category": s(artwork.category),
+        "listing_type": artwork.listing_type.value,
+        "price": s(artwork.price),
+        "description": s(artwork.description),
+    }
+
+
 async def clean_artwork_form(db: AsyncSession, raw: dict, existing: Artwork | None = None) -> dict:
     """Validates admin form input and returns clean column values, or raises
     ArtworkValidationError. Enforces the sale/display price rules (PRD rule 8) and, for artworks
@@ -96,7 +117,7 @@ async def clean_artwork_form(db: AsyncSession, raw: dict, existing: Artwork | No
     year_raw = _text(raw, "year")
     if year_raw is not None:
         max_year = date.today().year + 1
-        if not year_raw.isdigit() or not 1000 <= int(year_raw) <= max_year:
+        if not year_raw.isdecimal() or not 1000 <= int(year_raw) <= max_year:
             errors["year"] = f"Year must be between 1000 and {max_year}."
         else:
             year = int(year_raw)
@@ -151,21 +172,35 @@ async def clean_artwork_form(db: AsyncSession, raw: dict, existing: Artwork | No
     return clean
 
 
+async def stage_draft(
+    db: AsyncSession, clean: dict, original_filename: str | None = None
+) -> Artwork:
+    """Adds and flushes (does NOT commit) a draft from `clean_artwork_form` output, so a caller
+    can commit it together with other rows. An IntegrityError means the slug was taken by a
+    concurrent create: roll back and retry."""
+    base = slugify(clean["title"])
+    taken = set(
+        (await db.execute(select(Artwork.slug).where(Artwork.slug.like(f"{base}%"))))
+        .scalars()
+        .all()
+    )
+    artwork = Artwork(
+        **clean,
+        slug=generate_unique_slug(clean["title"], taken),
+        status=ArtworkStatus.draft,
+        original_filename=original_filename,
+    )
+    db.add(artwork)
+    await db.flush()
+    return artwork
+
+
 async def create_artwork(db: AsyncSession, raw: dict) -> Artwork:
     """Creates a draft. Publishing goes through set_artwork_status, which enforces rule 10."""
     clean = await clean_artwork_form(db, raw)
-    base = slugify(clean["title"])
     for attempt in range(3):
-        taken = set(
-            (await db.execute(select(Artwork.slug).where(Artwork.slug.like(f"{base}%"))))
-            .scalars()
-            .all()
-        )
-        artwork = Artwork(
-            **clean, slug=generate_unique_slug(clean["title"], taken), status=ArtworkStatus.draft
-        )
-        db.add(artwork)
         try:
+            artwork = await stage_draft(db, clean)
             await db.commit()
         except IntegrityError:  # slug raced with another create; recompute and retry
             await db.rollback()

@@ -9,6 +9,7 @@ from app.admin_panel import login_routes
 from app.admin_panel import application_routes
 from app.admin_panel import artwork_routes
 from app.admin_panel import artist_routes
+from app.admin_panel import bulk_routes
 from app.admin_panel import user_routes
 from app.admin_panel import exhibition_routes
 
@@ -55,6 +56,7 @@ app.include_router(artwork_routes.router, prefix="/admin", tags=["Admin Panel"],
 # artist_routes owns POST /users/{id}/reissue-password; register it before user_routes, whose
 # generic POST /users/{id}/{action} would otherwise swallow it.
 app.include_router(artist_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
+app.include_router(bulk_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
 app.include_router(user_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
 app.include_router(exhibition_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
 

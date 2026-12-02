@@ -63,6 +63,9 @@ class Artwork(Base):
     sold_price: Mapped[float | None] = mapped_column(Numeric(12, 2))
     sold_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     primary_image_url: Mapped[str | None] = mapped_column(Text)
+    # Name of the uploaded photo for bulk-added drafts, used only to match CSV rows to drafts.
+    # Admin-only: never a storage key, never in public responses.
+    original_filename: Mapped[str | None] = mapped_column(Text)
     view_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

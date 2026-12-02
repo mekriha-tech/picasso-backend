@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Bulk upload: {{ artist_name }}{% endblock %}
+{% block body %}
+  {% include "bulk_nav.html" %}
+  <h1>Bulk upload for {{ artist_name }}</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if not storage_configured %}<p class="error">Image storage is not configured on this server, so uploads are disabled.</p>{% endif %}
+
+  {% if results %}
+    <h2>Result</h2>
+    <p class="notice">Created {{ created }} draft{{ "" if created == 1 else "s" }} from {{ results|length }} file{{ "" if results|length == 1 else "s" }}.
+      <a href="{{ base }}/review">Review the drafts</a></p>
+    <table>
+      <tr><th>File</th><th>Result</th></tr>
+      {% for r in results %}
+        <tr>
+          <td>{{ r.filename }}</td>
+          <td class="{{ 'notice' if r.outcome == 'created' else 'error' }}">{{ r.message }}</td>
+        </tr>
+      {% endfor %}
+    </table>
+    <h2>Next batch</h2>
+  {% endif %}
+
+  <p>Up to {{ max_files }} photos per batch (JPEG, PNG or WebP, up to 15 MB each). For more, upload
+    the next batch with this same form after the results appear. Each photo becomes one draft titled
+    after its filename; nothing is published. Location data is removed.</p>
+  <form id="bulk-form" method="post" enctype="multipart/form-data" action="{{ base }}">
+    {{ csrf_field(request) }}
+    <div id="drop-zone" style="border:2px dashed #999;padding:2rem;max-width:40rem">
+      <p>Drag and drop photos here, or choose them:</p>
+      <input id="files" type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required
+             {% if not storage_configured %}disabled{% endif %}>
+      <p id="chosen"></p>
+    </div>
+    <p><label><input type="checkbox" name="allow_duplicates"> Also upload files whose title matches an existing draft</label></p>
+    <button id="submit" type="submit" {% if not storage_configured %}disabled{% endif %}>Upload</button>
+  </form>
+
+  <script>
+    (function () {
+      var max = {{ max_files }};
+      var zone = document.getElementById("drop-zone"), input = document.getElementById("files");
+      var chosen = document.getElementById("chosen"), button = document.getElementById("submit");
+      if (input.disabled) return;
+      function update() {
+        var n = input.files.length;
+        chosen.textContent = n ? n + " file(s) chosen" + (n > max ? ". Too many: the limit is " + max + "." : "") : "";
+        chosen.className = n > max ? "error" : "";
+        button.disabled = n > max;
+      }
+      input.addEventListener("change", update);
+      // Dropping a file outside the zone would otherwise navigate away to it.
+      ["dragover", "drop"].forEach(function (type) {
+        window.addEventListener(type, function (e) { e.preventDefault(); });
+      });
+      zone.addEventListener("drop", function (e) {
+        e.preventDefault();
+        if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; update(); }
+      });
+      document.getElementById("bulk-form").addEventListener("submit", function () {
+        button.disabled = true;
+        button.textContent = "Uploading, please wait...";
+      });
+    })();
+  </script>
+{% endblock %}

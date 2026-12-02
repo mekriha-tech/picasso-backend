@@ -27,7 +27,12 @@ def csrf_field(request: Request) -> Markup:
     )
 
 
-async def verify_csrf(request: Request, csrf_token: str = Form(default="")) -> None:
+def check_csrf(request: Request, csrf_token: str) -> None:
+    """For routes that parse the form themselves (to authenticate and size-check first)."""
     expected = request.session.get(SESSION_KEY)
     if not expected or not secrets.compare_digest(expected.encode(), csrf_token.encode()):
         raise HTTPException(status_code=403, detail="Invalid or missing CSRF token.")
+
+
+async def verify_csrf(request: Request, csrf_token: str = Form(default="")) -> None:
+    check_csrf(request, csrf_token)
