@@ -417,6 +417,7 @@ CREATE INDEX refresh_tokens_expiry_idx ON refresh_tokens(expires_at)
 | `POST /auth/logout-all` | every unrevoked token for the user |
 | Password reset completed | every token for the user |
 | Password changed (`/auth/password/change`) | every token for the user, then one new session for the caller (reason `password_change`) |
+| Google sign-in on an account with a temporary password | every earlier token for the user (reason `google_link`) |
 | Reuse detected | the whole `family_id` |
 | Admin suspends a user | every token for the user |
 | Email changed | every token for the user |
@@ -436,6 +437,7 @@ Base path `/api/v1`. JSON only. Auth via a stateless JWT access token (15 min, `
 | --- | --- | --- |
 | POST | `/auth/register` | `{email, password, full_name}` → user + tokens. Password policy: 8 to 128 characters (shared with `/auth/password/change`); violations answer 422 with a string `detail` |
 | POST | `/auth/login` | `{email, password}` |
+| POST | `/auth/google` | `{id_token}` (Google Identity Services ID token) → like login. Verifies signature, audience (`GOOGLE_CLIENT_ID`), issuer, expiry and `email_verified`; 401 otherwise. New email: user with no password. Existing email: link, never duplicate. An unused temporary password is removed on linking. Never grants admin. 503 while `GOOGLE_CLIENT_ID` is unset |
 | POST | `/auth/refresh` | Reads the httpOnly cookie. Rotates single-use per §3.9: revokes the presented token, issues a child in the same family. 401 `session_revoked` on replay (whole family revoked) or expiry |
 | POST | `/auth/logout` | Revokes the presented refresh token server-side and clears the cookie |
 | POST | `/auth/logout-all` | **Auth.** Revokes every unrevoked refresh token for the user |

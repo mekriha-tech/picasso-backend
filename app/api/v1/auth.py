@@ -18,8 +18,16 @@ from app.schemas.user import (
     LoginRequest,
     MeResponse,
     PasswordChangeRequest,
+    GoogleLoginRequest,
 )
+from app.services import google_signin
 from app.services import password_change as password_change_service
+from app.services.google_identity import (
+    GoogleTokenError,
+    GoogleUnavailableError,
+    GoogleVerifier,
+    get_google_verifier,
+)
 from app.core.security import (
     get_password_hash,
     verify_password,
@@ -35,6 +43,9 @@ from app.core.security import (
 # refresh_token() below); if the rotated-parent was revoked moments ago and already
 # has a child in the same family, treat it as that benign race, not a replay.
 REUSE_GRACE_PERIOD = timedelta(seconds=10)
+
+# Shared by /login and /google so a deactivated account reads the same on both.
+INVALID_CREDENTIALS = "Invalid email or password"
 
 router = APIRouter()
 
@@ -125,7 +136,7 @@ async def login(
     # wrong, and whether the account has no password at all (OAuth-only,
     # per PRD §3.2's note that password_hash is nullable) - don't let a
     # timing/response difference reveal which case it was.
-    invalid_credentials = HTTPException(status_code=401, detail="Invalid email or password")
+    invalid_credentials = HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
     if not user or not user.password_hash:
         raise invalid_credentials
     if not verify_password(credentials.password, user.password_hash):
@@ -149,6 +160,37 @@ async def login(
         "user": user,
         "access_token": access_token
     }
+
+
+@router.post("/google", response_model=RegisterResponse)
+async def google_login(
+    payload: GoogleLoginRequest,
+    request: Request,
+    response: Response,
+    verify: GoogleVerifier | None = Depends(get_google_verifier),
+    db: AsyncSession = Depends(get_db),
+):
+    if verify is None:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured")
+    try:
+        identity = await verify(payload.id_token)
+    except GoogleTokenError:
+        raise HTTPException(status_code=401, detail="Google sign-in failed")
+    except GoogleUnavailableError:
+        raise HTTPException(status_code=503, detail="Google sign-in is temporarily unavailable")
+
+    try:
+        user, raw_refresh_token = await google_signin.sign_in(
+            db,
+            identity,
+            user_agent=request.headers.get("user-agent"),
+            ip_address=request.client.host if request.client else None,
+        )
+    except google_signin.AccountDeactivatedError:
+        raise HTTPException(status_code=401, detail=INVALID_CREDENTIALS)
+
+    set_refresh_token_cookie(response, raw_refresh_token)
+    return {"user": user, "access_token": create_access_token(subject=str(user.id))}
 
 
 @router.post("/password/change", response_model=RegisterResponse)
