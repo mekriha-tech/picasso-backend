@@ -451,7 +451,7 @@ Base path `/api/v1`. JSON only. Auth via a stateless JWT access token (15 min, `
 | GET | `/artworks` | Filters: `listing_type`, `category`, `artist_id`, `min_price`, `max_price`, `q`, `sort=newest\|price_asc\|price_desc\|ending_soon`. Only `status IN ('published','reserved','sold')` |
 | GET | `/artworks/{slug}` | Full detail incl. images, artist summary, and embedded auction (current bid, bid count, `ends_at`) |
 | GET | `/artworks/featured` | Powers the home page: returns `{sale: [...3], auction: [...3], display: [...3]}` in one call |
-| GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works |
+| GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works. Both include the artist's nullable `avatar_url` |
 | GET | `/exhibitions` · `/exhibitions/{slug}` | VR gallery listings. Each gallery has a `viewer_kind` (`vendor_embed` returns `vr_tour_url`; `first_party` returns `artworks[]` ordered by `wall_position`, and the frontend builds buy links from artwork `slug`). Ordered by `sort_order`; subject to the logged-out teaser. Detail in `docs/API_REFERENCE.md` |
 | GET | `/testimonials` | Home page |
 
@@ -491,16 +491,25 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | DELETE | `/me/artist-application/works/{slot}` | Clears a slot |
 | POST | `/me/artist-application/submit` | Validates rules 1–3, sets `pending`. 422 with `{"works": ["Submit three works…"]}` / `{"primary_medium": ["Tell us your primary medium."]}` — reuse the prototype's exact copy |
 
+### 4.6a Artist profile (requires `artist_status = 'approved'`)
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/me/artist-profile` | Own profile: display name, slug, primary medium, years practising, statement, website, instagram, location, `avatar_url`, `cover_image_url`. 403 `Artist access required` if not approved; 404 if no profile |
+| PATCH | `/me/artist-profile` | Display name (slug never changes), primary medium, years practising, statement, website (https only), instagram, location. 422 `{field: [message]}`, 4.6 copy where it applies |
+| PUT | `/me/artist-profile/photo` | Multipart, one `file`. Replaces `users.avatar_url`; the old object is deleted only if under this environment's own prefix |
+
 ### 4.7 Artist Studio (requires `artist_status = 'approved'`)
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/studio/overview` | Stat cards + recent activity in one call |
 | GET | `/studio/artworks?listing_type=` | My Artworks, with filter chips |
 | POST | `/studio/artworks` | Create (draft) |
-| PATCH | `/studio/artworks/{id}` | Edit; also the listing-type cycle button. Enforces rules 8–9 |
+| GET | `/studio/artworks/{id}` | One of my artworks with all editable fields (edit form) |
+| PATCH | `/studio/artworks/{id}` | Edit; also the listing-type cycle button. Enforces rules 8–9. Sold or reserved: title, price and listing type are locked (409). `auction` is refused (422) until auctions exist |
 | POST | `/studio/artworks/{id}/publish` · `/unlist` | Status transitions |
-| DELETE | `/studio/artworks/{id}` | Soft delete; blocked once bids exist |
-| POST | `/studio/artworks/{id}/images` | Direct-to-S3: returns a presigned PUT, client uploads, then confirms |
+| DELETE | `/studio/artworks/{id}` | Soft delete; blocked (409) when reserved or sold, and once bids exist |
+| POST | `/studio/artworks/{id}/images` | Multipart, several files, processed server-side (EXIF strip, WebP full and preview; 15 MB, 40 MP, 12 per artwork). **Changed from presigned direct-to-S3** (issue #42): a presigned PUT would bypass processing |
+| GET / PUT / POST / DELETE | `/studio/artworks/{id}/images` · `/images/order` · `/images/{image_id}/primary` · `/images/{image_id}` | List, reorder, set primary, delete |
 | POST | `/studio/artworks/{id}/auction` | Create auction `{starting_price, reserve_price, bid_increment, starts_at, ends_at}` |
 | PATCH | `/studio/auctions/{id}` | Editable only while `bid_count = 0` |
 | GET | `/studio/auctions` · `/studio/orders` · `/studio/exhibitions` | The remaining studio tabs |

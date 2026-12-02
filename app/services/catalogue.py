@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
+from app.models.user import User
 from app.services.badges import compute_badge
 from app.services.pagination import encode_cursor, decode_cursor
 from app.services.teaser import TEASER_LIMIT
@@ -218,12 +219,13 @@ async def get_featured_artworks(db: AsyncSession) -> dict:
     return result
 
 
-def _artist_card_dict(artist: ArtistProfile) -> dict:
+def _artist_card_dict(artist: ArtistProfile, avatar_url: str | None) -> dict:
     return {
         "slug": artist.slug,
         "display_name": artist.display_name,
         "primary_medium": artist.primary_medium,
         "cover_image_url": artist.cover_image_url,
+        "avatar_url": avatar_url,
         "is_featured": artist.is_featured,
     }
 
@@ -237,7 +239,11 @@ async def list_artists(
         .where(Artwork.status.in_(PUBLIC_STATUSES))
         .exists()
     )
-    query = select(ArtistProfile).where(has_published_artwork)
+    query = (
+        select(ArtistProfile, User.avatar_url)
+        .join(User, User.id == ArtistProfile.user_id)
+        .where(has_published_artwork)
+    )
 
     if cursor:
         decoded = decode_cursor(cursor)
@@ -256,11 +262,13 @@ async def list_artists(
         )
 
     query = query.order_by(ArtistProfile.approved_at.desc(), ArtistProfile.id.desc()).limit(limit + 1)
-    rows = (await db.execute(query)).scalars().all()
+    pairs = (await db.execute(query)).all()
+    rows = [a for a, _ in pairs]
+    avatars = {a.id: url for a, url in pairs}
 
     has_more = len(rows) > limit
     rows = rows[:limit]
-    items = [_artist_card_dict(a) for a in rows]
+    items = [_artist_card_dict(a, avatars[a.id]) for a in rows]
 
     next_cursor = None
     if has_more and rows:
@@ -274,11 +282,16 @@ async def list_artists(
 async def get_artist_by_slug(
     db: AsyncSession, slug: str, only_ids: set[uuid.UUID] | None = None
 ) -> dict | None:
-    artist = (
-        await db.execute(select(ArtistProfile).where(ArtistProfile.slug == slug))
-    ).scalars().first()
-    if artist is None:
+    found = (
+        await db.execute(
+            select(ArtistProfile, User.avatar_url)
+            .join(User, User.id == ArtistProfile.user_id)
+            .where(ArtistProfile.slug == slug)
+        )
+    ).first()
+    if found is None:
         return None
+    artist, avatar_url = found
 
     works_query = (
         select(Artwork, ArtistProfile.slug, ArtistProfile.display_name)
@@ -292,7 +305,7 @@ async def get_artist_by_slug(
     rows = (await db.execute(works_query)).all()
     works = [artwork_card_dict(a, s, n) for a, s, n in rows]
 
-    card = _artist_card_dict(artist)
+    card = _artist_card_dict(artist, avatar_url)
     card.update(
         {
             "statement": artist.statement,
