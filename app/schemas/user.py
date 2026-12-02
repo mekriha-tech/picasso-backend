@@ -13,6 +13,7 @@ class UserResponse(BaseModel):
     email: str
     full_name: str
     is_admin: bool
+    must_change_password: bool = False
 
     class Config:
         from_attributes = True
@@ -43,5 +44,11 @@ class MeResponse(BaseModel):
     avatar_url: str | None
     is_admin: bool
     artist_status: str
+    must_change_password: bool = False
     # artist_profiles doesn't exist yet - always null until that table lands
     artist_profile_id: uuid.UUID | None = None
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str

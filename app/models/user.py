@@ -37,6 +37,12 @@ class User(Base):
     # False = deactivated by an admin: cannot log in, refresh or use an existing access token.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     
+    # True while the account still has an admin-issued temporary password. Enforced server-side
+    # in app.api.deps.get_current_user (allow-list), cleared by POST /auth/password/change.
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+
     # Updated: Added index=True per PRD 3.2 requirements
     artist_status: Mapped[ArtistStatus] = mapped_column(
         SQLEnum(ArtistStatus, name="artist_status"), 

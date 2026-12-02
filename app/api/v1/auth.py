@@ -17,7 +17,9 @@ from app.schemas.user import (
     EmailCheckResponse,
     LoginRequest,
     MeResponse,
+    PasswordChangeRequest,
 )
+from app.services import password_change as password_change_service
 from app.core.security import (
     get_password_hash,
     verify_password,
@@ -62,6 +64,12 @@ async def register_user(
     response: Response, 
     db: AsyncSession = Depends(get_db)
 ):
+    # 0. Shared password policy (issue #46); same rule and copy as /auth/password/change
+    try:
+        password_change_service.validate_new_password(user_in.password)
+    except password_change_service.PasswordChangeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
     # 1. Fast-fail check for existing email
     result = await db.execute(select(User).where(User.email == user_in.email))
     if result.scalars().first():
@@ -143,6 +151,31 @@ async def login(
     }
 
 
+@router.post("/password/change", response_model=RegisterResponse)
+async def change_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        user, raw_refresh_token = await password_change_service.change_password(
+            db,
+            current_user.id,
+            payload.current_password,
+            payload.new_password,
+            user_agent=request.headers.get("user-agent"),
+            ip_address=request.client.host if request.client else None,
+        )
+    except password_change_service.PasswordChangeError as exc:
+        headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail, headers=headers)
+
+    set_refresh_token_cookie(response, raw_refresh_token)
+    return {"user": user, "access_token": create_access_token(subject=str(user.id))}
+
+
 @router.get("/me", response_model=MeResponse)
 async def get_me(current_user: User = Depends(get_current_user)):
     return {
@@ -152,6 +185,7 @@ async def get_me(current_user: User = Depends(get_current_user)):
         "avatar_url": current_user.avatar_url,
         "is_admin": current_user.is_admin,
         "artist_status": current_user.artist_status,
+        "must_change_password": current_user.must_change_password,
         "artist_profile_id": None,
     }
 

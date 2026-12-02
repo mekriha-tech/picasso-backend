@@ -1,0 +1,36 @@
+    <label>Email
+      <input type="email" name="email" value="{{ values.email }}" maxlength="254" required>
+      {% if errors.email %}<span class="field-error">{{ errors.email }}</span>{% endif %}
+    </label>
+    <label>Full name
+      <input type="text" name="full_name" value="{{ values.full_name }}" maxlength="200" required>
+      {% if errors.full_name %}<span class="field-error">{{ errors.full_name }}</span>{% endif %}
+    </label>
+    <label>Display name (shown publicly)
+      <input type="text" name="display_name" value="{{ values.display_name }}" maxlength="200" required>
+      {% if errors.display_name %}<span class="field-error">{{ errors.display_name }}</span>{% endif %}
+    </label>
+    <label>Primary medium
+      <input type="text" name="primary_medium" value="{{ values.primary_medium }}" maxlength="200" required>
+      {% if errors.primary_medium %}<span class="field-error">{{ errors.primary_medium }}</span>{% endif %}
+    </label>
+    <label>Years practising
+      <input type="text" inputmode="numeric" name="years_practising" value="{{ values.years_practising }}">
+      {% if errors.years_practising %}<span class="field-error">{{ errors.years_practising }}</span>{% endif %}
+    </label>
+    <label>Statement
+      <textarea name="statement" rows="6">{{ values.statement }}</textarea>
+      {% if errors.statement %}<span class="field-error">{{ errors.statement }}</span>{% endif %}
+    </label>
+    <label>Website (https only)
+      <input type="text" name="website_url" value="{{ values.website_url }}" maxlength="500" placeholder="https://">
+      {% if errors.website_url %}<span class="field-error">{{ errors.website_url }}</span>{% endif %}
+    </label>
+    <label>Instagram
+      <input type="text" name="instagram" value="{{ values.instagram }}" maxlength="100">
+      {% if errors.instagram %}<span class="field-error">{{ errors.instagram }}</span>{% endif %}
+    </label>
+    <label>Location
+      <input type="text" name="location" value="{{ values.location }}" maxlength="200">
+      {% if errors.location %}<span class="field-error">{{ errors.location }}</span>{% endif %}
+    </label>

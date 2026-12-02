@@ -2,7 +2,7 @@
 {% block title %}User — {{ user.email }}{% endblock %}
 {% block body %}
   <nav>
-    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
     <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
   </nav>
   <p><a href="/admin/users">&larr; Back to users</a></p>
@@ -45,6 +45,15 @@
         <a href="/admin/users/{{ user.id }}/confirm/promote_admin">Make admin</a>
       {% endif %}
     </p>
+  {% endif %}
+
+  {% if detail.artist_profile and not is_self %}
+    <h2>Temporary password</h2>
+    <p>Issues a new random password, ends all of this artist's sessions and makes them change it at next sign-in. You will see it once.</p>
+    <form method="post" action="/admin/users/{{ user.id }}/reissue-password"
+          onsubmit="return confirm('Issue a new temporary password? Their current password stops working and they are signed out everywhere.');">
+      {{ csrf_field(request) }}<button type="submit">Reissue temporary password</button>
+    </form>
   {% endif %}
 
   <h2>Recent admin actions</h2>
