@@ -59,6 +59,7 @@ class ArtistCardOut(BaseModel):
     display_name: str
     primary_medium: str
     cover_image_url: str | None
+    avatar_url: str | None
     is_featured: bool
 
 

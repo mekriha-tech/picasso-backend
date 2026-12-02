@@ -45,7 +45,7 @@ class MeResponse(BaseModel):
     is_admin: bool
     artist_status: str
     must_change_password: bool = False
-    # artist_profiles doesn't exist yet - always null until that table lands
+    # the caller's artist_profiles.id, or null when they have no profile
     artist_profile_id: uuid.UUID | None = None
 
 

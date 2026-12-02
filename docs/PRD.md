@@ -451,7 +451,7 @@ Base path `/api/v1`. JSON only. Auth via a stateless JWT access token (15 min, `
 | GET | `/artworks` | Filters: `listing_type`, `category`, `artist_id`, `min_price`, `max_price`, `q`, `sort=newest\|price_asc\|price_desc\|ending_soon`. Only `status IN ('published','reserved','sold')` |
 | GET | `/artworks/{slug}` | Full detail incl. images, artist summary, and embedded auction (current bid, bid count, `ends_at`) |
 | GET | `/artworks/featured` | Powers the home page: returns `{sale: [...3], auction: [...3], display: [...3]}` in one call |
-| GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works |
+| GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works. Both include the artist's nullable `avatar_url` |
 | GET | `/exhibitions` · `/exhibitions/{slug}` | VR gallery listings. Each gallery has a `viewer_kind` (`vendor_embed` returns `vr_tour_url`; `first_party` returns `artworks[]` ordered by `wall_position`, and the frontend builds buy links from artwork `slug`). Ordered by `sort_order`; subject to the logged-out teaser. Detail in `docs/API_REFERENCE.md` |
 | GET | `/testimonials` | Home page |
 
@@ -490,6 +490,13 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | PUT | `/me/artist-application/works/{slot}` | Sets slot 0–2 `{title, year, medium, dimensions, image_url}` |
 | DELETE | `/me/artist-application/works/{slot}` | Clears a slot |
 | POST | `/me/artist-application/submit` | Validates rules 1–3, sets `pending`. 422 with `{"works": ["Submit three works…"]}` / `{"primary_medium": ["Tell us your primary medium."]}` — reuse the prototype's exact copy |
+
+### 4.6a Artist profile (requires `artist_status = 'approved'`)
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/me/artist-profile` | Own profile: display name, slug, primary medium, years practising, statement, website, instagram, location, `avatar_url`, `cover_image_url`. 403 `Artist access required` if not approved; 404 if no profile |
+| PATCH | `/me/artist-profile` | Display name (slug never changes), primary medium, years practising, statement, website (https only), instagram, location. 422 `{field: [message]}`, 4.6 copy where it applies |
+| PUT | `/me/artist-profile/photo` | Multipart, one `file`. Replaces `users.avatar_url`; the old object is deleted only if under this environment's own prefix |
 
 ### 4.7 Artist Studio (requires `artist_status = 'approved'`)
 | Method | Path | Notes |
