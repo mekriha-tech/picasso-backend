@@ -199,11 +199,26 @@ def _audit(admin_id, admin_email: str, target: User, action: str) -> AdminAuditL
     )
 
 
+def _is_slug_conflict(exc: IntegrityError) -> bool:
+    """True only for the unique constraint on artist_profiles.slug."""
+    # asyncpg (behind SQLAlchemy's adapter) names the constraint; SQLite only names the column.
+    constraint = getattr(exc.orig.__cause__, "constraint_name", None)
+    return (
+        constraint == "artist_profiles_slug_key"
+        or str(exc.orig) == "UNIQUE constraint failed: artist_profiles.slug"
+    )
+
+
 async def _insert_profile(
     db: AsyncSession, user: User, clean: dict, new_user: bool
 ) -> ArtistProfile:
     """Adds `user` (if new) and a profile with a collision-safe slug, flushing both. Retries the
-    slug if a concurrent request takes it between our SELECT and INSERT."""
+    slug if a concurrent request takes it between our SELECT and INSERT; any other integrity
+    error propagates.
+
+    The user is flushed before the profile is added: the models declare no relationship(), so
+    SQLAlchemy would not order the two inserts and Postgres would reject the profile's FK.
+    A failed attempt rolls back, which expires `user` when it is not new."""
     user_id = user.id
     for _ in range(3):
         slugs = {row[0] for row in (await db.execute(select(ArtistProfile.slug))).all()}
@@ -214,19 +229,26 @@ async def _insert_profile(
             statement=clean["statement"], website_url=clean["website_url"],
             instagram=clean["instagram"], approved_at=datetime.now(timezone.utc),
         )
-        db.add(profile)
-        if new_user:
-            db.add(user)
         try:
+            if new_user:
+                db.add(user)
+                await db.flush()
+            db.add(profile)
             await db.flush()
             return profile
-        except IntegrityError:
+        except IntegrityError as exc:
             await db.rollback()
+            # Lost a race for the email (new account) or for this user's one profile?
             if new_user:
-                if await _find_user(db, clean["email"]) is not None:
-                    raise ArtistRefusedError(HAS_PROFILE_MESSAGE)
+                existing = await _find_user(db, clean["email"])
+                if existing is not None:
+                    if await _has_profile(db, existing.id):
+                        raise ArtistRefusedError(HAS_PROFILE_MESSAGE)
+                    raise ExistingAccountError(existing)
             elif await _has_profile(db, user_id):
                 raise ArtistRefusedError(HAS_PROFILE_MESSAGE)
+            if not _is_slug_conflict(exc):
+                raise
     raise ArtistRefusedError("Could not allocate a unique profile address. Please try again.")
 
 
@@ -294,10 +316,10 @@ async def attach_artist_profile(
         raise ArtistRefusedError("No account with this email exists. Use Add artist instead.")
     await _check_attachable(db, user)
 
-    previous_avatar = user.avatar_url
+    user_id, previous_avatar = user.id, user.avatar_url
     profile = await _insert_profile(db, user, clean, new_user=False)
     # _insert_profile may have rolled back and expired `user`; reload before changing it.
-    user = (await db.execute(select(User).where(User.id == user.id))).scalars().one()
+    user = (await db.execute(select(User).where(User.id == user_id))).scalars().one()
     user.artist_status = ArtistStatus.approved
     if not user.location and clean["location"]:
         user.location = clean["location"]

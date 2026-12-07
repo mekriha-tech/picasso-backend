@@ -1,5 +1,5 @@
-"""Guard and data checks for scripts/seed_dev.py. No database is needed: the DB-backed
-upsert is verified by running the script twice against a dev/staging database."""
+"""Guard and data checks for scripts/seed_dev.py, plus one run of the seed against the SQLite
+harness. Behaviour on Postgres is verified by running the script twice against dev/staging."""
 import os
 import sys
 from pathlib import Path
@@ -135,3 +135,20 @@ def test_seed_wires_exhibitions_into_seed():
     import inspect
 
     assert "data.EXHIBITIONS" in inspect.getsource(seed_dev.seed)
+
+
+def test_seed_runs_twice_with_foreign_keys_enforced(harness):
+    env = {
+        "SEED_ADMIN_EMAIL": "admin@seed.test", "SEED_ADMIN_PASSWORD": "admin-pass-123",
+        "SEED_USER_PASSWORD": "user-pass-123",
+    }
+
+    async def go():
+        async with harness.session() as s:
+            first = await seed_dev.seed(s, env)
+        async with harness.session() as s:
+            second = await seed_dev.seed(s, env)
+        assert first["artworks_created"] > 0
+        assert second["artworks_created"] == 0
+
+    harness.run(go())

@@ -7,9 +7,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from asyncpg.exceptions import UniqueViolationError
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import CITEXT, INET
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.ext.compiler import compiles
 
@@ -394,6 +396,108 @@ def test_db_failure_after_upload_deletes_uploaded_objects_and_rolls_back(panel, 
     assert panel.rows(User, User.email == "frost@example.test") == []
     assert panel.rows(ArtistProfile) == []
     assert panel.rows(AdminAuditLog) == []
+
+
+# ---------- create: database constraint errors ----------
+
+def fail_inserts(h, table):
+    """Any insert into `table` raises an IntegrityError that has nothing to do with slugs."""
+    async def go():
+        async with h.engine.begin() as conn:
+            await conn.execute(text(
+                f"CREATE TRIGGER fail_{table} BEFORE INSERT ON {table} "
+                "BEGIN SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed'); END"
+            ))
+
+    h.run(go())
+
+
+def slugs_from(monkeypatch, *forced):
+    """The first calls return `forced`, as if another request took the slug after our SELECT."""
+    queue, real = list(forced), artist_admin.generate_unique_slug
+    monkeypatch.setattr(
+        artist_admin, "generate_unique_slug",
+        lambda base, taken: queue.pop(0) if queue else real(base, taken),
+    )
+
+
+@pytest.mark.parametrize("table", ["users", "artist_profiles"])
+def test_other_integrity_error_is_not_reported_as_a_slug_clash(panel, table):
+    fail_inserts(panel.h, table)
+    with pytest.raises(IntegrityError, match="FOREIGN KEY"):
+        panel.create(photo=make_image_bytes())
+    assert_nothing_created(panel)
+
+
+def test_integrity_error_after_upload_deletes_the_photo_and_reraises(panel):
+    fail_inserts(panel.h, "admin_audit_log")  # flushed at commit, after the upload
+    with pytest.raises(IntegrityError, match="FOREIGN KEY"):
+        panel.create(photo=make_image_bytes())
+    assert len(panel.storage.deleted) == 1
+    assert_nothing_created(panel)
+
+
+def test_slug_race_is_retried(panel, monkeypatch):
+    mk_user(panel.h, "other@example.test", artist=True)  # holds the slug "existing"
+    slugs_from(monkeypatch, "existing")
+    r = panel.create(photo=make_image_bytes())
+    assert r.status_code == 200, r.text
+    user = panel.user("frost@example.test")
+    assert panel.rows(ArtistProfile, ArtistProfile.user_id == user.id)[0].slug == "elena-frost"
+    assert user.avatar_url
+
+
+def test_attach_slug_race_is_retried(panel, monkeypatch):
+    mk_user(panel.h, "other@example.test", artist=True)
+    buyer = mk_user(panel.h, "frost@example.test")
+    slugs_from(monkeypatch, "existing")
+    r = panel.post("/admin/artists/attach", panel.values())
+    assert r.status_code == 200, r.text
+    assert panel.rows(ArtistProfile, ArtistProfile.user_id == buyer.id)[0].slug == "elena-frost"
+
+
+def test_slug_that_never_frees_up_gives_up_cleanly(panel, monkeypatch):
+    mk_user(panel.h, "other@example.test", artist=True)
+    slugs_from(monkeypatch, "existing", "existing", "existing")
+    r = panel.create(photo=make_image_bytes())
+    assert r.status_code == 422
+    assert "Could not allocate a unique profile address" in r.text
+    assert panel.rows(User, User.email == "frost@example.test") == []
+    assert panel.storage.objects == {}
+
+
+@pytest.mark.parametrize("is_artist, status, copy", [
+    (True, 422, "already has an artist profile"),
+    (False, 200, 'action="/admin/artists/attach"'),
+])
+def test_duplicate_email_race(panel, monkeypatch, is_artist, status, copy):
+    mk_user(panel.h, "frost@example.test", artist=is_artist)
+    real, calls = artist_admin._find_user, []
+
+    async def not_there_yet(db, email):
+        calls.append(email)
+        return None if len(calls) == 1 else await real(db, email)
+
+    monkeypatch.setattr(artist_admin, "_find_user", not_there_yet)
+    r = panel.create(photo=make_image_bytes())
+    assert r.status_code == status
+    assert copy in r.text
+    assert len(panel.rows(User, User.email == "frost@example.test")) == 1
+    assert panel.storage.objects == {}
+
+
+@pytest.mark.parametrize("constraint, expected", [
+    ("artist_profiles_slug_key", True),
+    ("artist_profiles_user_id_key", False),
+    ("artist_profiles_user_id_fkey", False),
+])
+def test_slug_conflict_detection_on_postgres(constraint, expected):
+    """SQLAlchemy's asyncpg adapter keeps the driver error, with its constraint name, as the
+    cause of `exc.orig`."""
+    driver_error = UniqueViolationError.new({"n": constraint, "C": "23505", "M": "violation"})
+    orig = Exception("wrapped")
+    orig.__cause__ = driver_error
+    assert artist_admin._is_slug_conflict(IntegrityError("INSERT", {}, orig)) is expected
 
 
 # ---------- temporary password never leaks ----------
