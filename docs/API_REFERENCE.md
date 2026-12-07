@@ -407,8 +407,10 @@ ignored.
 - `GET /api/v1/studio/artworks/{id}` -> `200` full artwork (any status except soft-deleted).
   Images come from `.../images`.
 - `PATCH /api/v1/studio/artworks/{id}` -> `200` full artwork. Only the keys sent change; null or
-  blank clears an optional field. The slug never changes. Changing `listing_type` to `display`
+  blank clears an optional field. Changing `listing_type` to `display`
   without sending `price` clears the price.
+  - **The response `slug` can differ from the one you had** (see "Artwork slugs" below). Take it
+    from the response; do not keep a cached slug after a title change. `id` never changes.
   - `409` `Sold or reserved artworks can't change title, price or listing type.` Applies when the
     artwork is `reserved`, `sold`, or has `sold: true`, and a **different** value is sent;
     re-sending the current values is fine.
@@ -427,6 +429,14 @@ example `{"detail": {"price": ["A price is required for items listed for sale."]
 would lose `year` or `medium`,
 `Artwork needs a title, year, and medium before it can be published.` A wrong JSON type (such as a
 numeric `price`) gets FastAPI's list-shaped `422`.
+
+#### Artwork slugs
+
+While an artwork has **never been published**, changing its title regenerates its `slug` (with
+`-2`, `-3`... if taken). From the first publish on, the slug is fixed for good, including after
+unlisting, returning to draft and republishing. A title change that only affects case or
+punctuation keeps the slug. The same rule applies to edits made in the admin panel, review grid
+and CSV import.
 
 #### Publish and unlist (no body)
 
@@ -691,7 +701,9 @@ from the JSON API above:
     medium, dimensions, width/height cm, category, listing type, price, description). Validation
     errors re-render the form with `422`. Listing type is `sale` or `display`; `auction` is not
     offered until auctions exist (PRD rule 8). `sale` needs a price; `display` must have none. The
-    slug is generated from the title and never changes on edit.
+    slug is generated from the title. It follows title edits only while the artwork has never been
+    published (see "Artwork slugs"); a retitle ticked for publishing in the same review-grid save
+    gets its slug from the new title.
   - `GET/POST /admin/artworks/{id}/edit` - edit details, change status, manage images. Published,
     reserved or sold artworks must keep title, year and medium (rule 10). Sold artworks cannot
     change listing type or price.

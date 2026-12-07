@@ -123,7 +123,7 @@ def test_create_edit_flow_and_catalogue_slug(panel):
     r = panel.post(f"/admin/artworks/{aid}/edit", panel.form(title="Blue Horizon II", listing_type="display"))
     assert r.status_code == 303
     art = panel.artwork(aid)
-    assert art.title == "Blue Horizon II" and art.price is None and art.slug == "blue-horizon"
+    assert art.title == "Blue Horizon II" and art.price is None and art.slug == "blue-horizon-ii"
 
 
 def test_all_output_is_escaped(panel):

@@ -300,14 +300,14 @@ def patch(api, aid, who, **changes):
     return api.patch(f"{BASE}/{aid}", json=changes, headers=who.h)
 
 
-def test_patch_changes_only_sent_fields_and_keeps_slug(h, api, me, other):
+def test_patch_changes_only_sent_fields(h, api, me, other):
     aid = mk_art(h, me.pid, slug="keep", description="old", category="Landscape")
     r = patch(api, aid, me, title="New", width_cm="10", status="published", sold=True,
               artist_id=str(other.pid), sold_price="1")
     assert r.status_code == 200, r.text
     body = r.json()
     assert (body["title"], body["slug"], body["description"], body["category"]) == (
-        "New", "keep", "old", "Landscape")
+        "New", "new", "old", "Landscape")
     assert (body["width_cm"], body["status"], body["sold"]) == ("10.00", "draft", False)
     assert row(h, aid).artist_id == me.pid
     assert patch(api, aid, me, description=None).json()["description"] is None

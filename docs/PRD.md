@@ -216,6 +216,11 @@ CREATE UNIQUE INDEX one_primary_image_per_artwork
   ON artwork_images(artwork_id) WHERE is_primary;
 ```
 
+**Slugs (decided, issue #55):** an artwork's `slug` is regenerated when its title changes only while
+it has never been published. `published_at` is set at first publish and never cleared; once set,
+the slug never changes, including after unlist and republish. Every title edit goes through one
+service function, so the rule holds for admin, bulk, CSV and studio edits.
+
 ### 3.6 auctions + bids
 
 ```sql

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
-from app.services.artworks import PUBLIC_ARTWORK_STATUSES
+from app.services.artworks import PUBLIC_ARTWORK_STATUSES, has_been_published, lock_current
 from app.services.slugs import generate_unique_slug, slugify
 
 MAX_PRICE = Decimal("9999999999.99")
@@ -172,21 +172,23 @@ async def clean_artwork_form(db: AsyncSession, raw: dict, existing: Artwork | No
     return clean
 
 
+async def _free_slug(db: AsyncSession, title: str, own_id: uuid.UUID | None = None) -> str:
+    """A slug for `title` no other artwork has. `own_id`'s current slug is not a collision."""
+    query = select(Artwork.slug).where(Artwork.slug.like(f"{slugify(title)}%"))
+    if own_id is not None:
+        query = query.where(Artwork.id != own_id)
+    return generate_unique_slug(title, set((await db.execute(query)).scalars().all()))
+
+
 async def stage_draft(
     db: AsyncSession, clean: dict, original_filename: str | None = None
 ) -> Artwork:
     """Adds and flushes (does NOT commit) a draft from `clean_artwork_form` output, so a caller
     can commit it together with other rows. An IntegrityError means the slug was taken by a
     concurrent create: roll back and retry."""
-    base = slugify(clean["title"])
-    taken = set(
-        (await db.execute(select(Artwork.slug).where(Artwork.slug.like(f"{base}%"))))
-        .scalars()
-        .all()
-    )
     artwork = Artwork(
         **clean,
-        slug=generate_unique_slug(clean["title"], taken),
+        slug=await _free_slug(db, clean["title"]),
         status=ArtworkStatus.draft,
         original_filename=original_filename,
     )
@@ -213,9 +215,31 @@ async def create_artwork(db: AsyncSession, raw: dict) -> Artwork:
 
 
 async def update_artwork(db: AsyncSession, artwork: Artwork, raw: dict) -> Artwork:
+    """The only way an artwork's title is edited (admin edit, review grid, CSV, studio).
+
+    The slug follows the title while the artwork has never been published; after that it is
+    fixed, so public URLs stay stable (issue #55). Callers publishing in the same save must call
+    this first. Raises ArtworkValidationError, or ArtworkGoneError if deleted meanwhile.
+    """
+    await lock_current(db, artwork)
     clean = await clean_artwork_form(db, raw, existing=artwork)
-    for key, value in clean.items():
-        setattr(artwork, key, value)  # slug is never changed: public URLs stay stable
+    for attempt in range(3):
+        # Compared as slugs: a change of case or punctuation must not move the artwork.
+        slug = None
+        if not has_been_published(artwork) and slugify(clean["title"]) != slugify(artwork.title):
+            slug = await _free_slug(db, clean["title"], own_id=artwork.id)
+        try:
+            # A savepoint, so that losing a slug race keeps the row lock for the retry.
+            async with db.begin_nested():
+                for key, value in clean.items():
+                    setattr(artwork, key, value)
+                if slug is not None:
+                    artwork.slug = slug
+            break
+        except IntegrityError:
+            if attempt == 2:
+                raise
+            await db.refresh(artwork)
     await db.commit()
     await db.refresh(artwork)
     return artwork

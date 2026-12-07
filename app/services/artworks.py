@@ -15,6 +15,10 @@ class ArtworkNotPublishableError(Exception):
     pass
 
 
+class ArtworkGoneError(Exception):
+    """The artwork was deleted before its row could be locked."""
+
+
 PUBLIC_ARTWORK_STATUSES = {
     ArtworkStatus.published.value,
     ArtworkStatus.reserved.value,
@@ -43,11 +47,30 @@ async def get_artwork_by_id(db: AsyncSession, artwork_id: uuid.UUID) -> Artwork 
     return result.scalars().first()
 
 
+def has_been_published(artwork: Artwork) -> bool:
+    """`published_at` is set at first publish and never cleared. A public status or a recorded
+    sale also counts, so a row missing the date is treated as published."""
+    return (
+        artwork.published_at is not None
+        or artwork.status.value in PUBLIC_ARTWORK_STATUSES
+        or bool(artwork.sold)
+    )
+
+
+async def lock_current(db: AsyncSession, artwork: Artwork) -> None:
+    """SELECT ... FOR UPDATE on this artwork and reload it, so that a publish and a retitle
+    cannot both act on stale state. The lock lasts until the caller's commit or rollback."""
+    await db.refresh(artwork, with_for_update=True)
+    if artwork.deleted_at is not None:
+        raise ArtworkGoneError("Artwork not found.")
+
+
 async def set_artwork_status(db: AsyncSession, artwork: Artwork, new_status: str) -> Artwork:
     valid_statuses = {s.value for s in ArtworkStatus}
     if new_status not in valid_statuses:
         raise InvalidArtworkStatusError(f"'{new_status}' is not a valid artwork status.")
 
+    await lock_current(db, artwork)
     if new_status in PUBLIC_ARTWORK_STATUSES:
         if not artwork.title or not artwork.year or not artwork.medium:
             raise ArtworkNotPublishableError(
