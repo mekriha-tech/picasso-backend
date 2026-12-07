@@ -6,6 +6,10 @@ artwork serialise and sort_order / is_primary stay consistent (the partial uniqu
 
 PRD rule 10: an artwork that is published, reserved or sold must keep at least one image.
 `artworks.primary_image_url` is kept equal to the primary image's full-size URL.
+
+Admin callers act on any artwork. Artist (Studio) callers pass `owner_id` (their artist profile
+id): ownership is part of the locked query, so another artist's artwork is simply "not found",
+and an artwork moderated to `removed` is read-only for them.
 """
 import asyncio
 import logging
@@ -15,7 +19,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.artwork import Artwork
+from app.models.artwork import Artwork, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
 from app.services import image_processing
 from app.services.artworks import PUBLIC_ARTWORK_STATUSES
@@ -34,6 +38,7 @@ MAX_ALT_TEXT_LENGTH = 300
 
 ARTWORK_NOT_FOUND = "Artwork not found"
 IMAGE_NOT_FOUND = "Image not found"
+ARTWORK_REMOVED = "This artwork has been removed and can't be changed."
 
 
 class ArtworkNotFoundError(Exception):
@@ -41,6 +46,10 @@ class ArtworkNotFoundError(Exception):
 
 
 class ImageNotFoundError(Exception):
+    pass
+
+
+class ArtworkRemovedError(Exception):
     pass
 
 
@@ -56,15 +65,21 @@ class InvalidOrderError(Exception):
     pass
 
 
-async def _lock_artwork(db: AsyncSession, artwork_id: uuid.UUID) -> Artwork:
-    result = await db.execute(
-        select(Artwork)
-        .where(Artwork.id == artwork_id, Artwork.deleted_at.is_(None))
-        .with_for_update()
-    )
+async def lock_artwork(
+    db: AsyncSession, artwork_id: uuid.UUID, owner_id: uuid.UUID | None = None
+) -> Artwork:
+    """SELECT ... FOR UPDATE on a live artwork, refreshing any copy already in the session."""
+    query = select(Artwork).where(Artwork.id == artwork_id, Artwork.deleted_at.is_(None))
+    if owner_id is not None:
+        query = query.where(Artwork.artist_id == owner_id)
+    result = await db.execute(query.with_for_update().execution_options(populate_existing=True))
     artwork = result.scalars().first()
     if artwork is None:
+        await db.rollback()
         raise ArtworkNotFoundError(ARTWORK_NOT_FOUND)
+    if owner_id is not None and artwork.status == ArtworkStatus.removed:
+        await db.rollback()
+        raise ArtworkRemovedError(ARTWORK_REMOVED)
     return artwork
 
 
@@ -93,6 +108,7 @@ async def add_image(
     artwork_id: uuid.UUID,
     data: bytes,
     alt_text: str | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> ArtworkImage:
     if not storage.configured:
         raise StorageNotConfiguredError("Image storage is not configured.")
@@ -103,7 +119,7 @@ async def add_image(
 
     alt = (alt_text or "").strip()[:MAX_ALT_TEXT_LENGTH] or None
 
-    artwork = await _lock_artwork(db, artwork_id)
+    artwork = await lock_artwork(db, artwork_id, owner_id)
     existing = await list_images(db, artwork.id)
     if len(existing) >= MAX_IMAGES_PER_ARTWORK:
         await db.rollback()
@@ -156,8 +172,9 @@ async def delete_image(
     artwork_id: uuid.UUID,
     image_id: uuid.UUID,
     resolve_storage=storage_for_provider,
+    owner_id: uuid.UUID | None = None,
 ) -> None:
-    artwork = await _lock_artwork(db, artwork_id)
+    artwork = await lock_artwork(db, artwork_id, owner_id)
     images = await list_images(db, artwork.id)
     target = next((i for i in images if i.id == image_id), None)
     if target is None:
@@ -201,9 +218,12 @@ async def delete_image(
 
 
 async def reorder_images(
-    db: AsyncSession, artwork_id: uuid.UUID, ordered_ids: list[uuid.UUID]
+    db: AsyncSession,
+    artwork_id: uuid.UUID,
+    ordered_ids: list[uuid.UUID],
+    owner_id: uuid.UUID | None = None,
 ) -> list[ArtworkImage]:
-    artwork = await _lock_artwork(db, artwork_id)
+    artwork = await lock_artwork(db, artwork_id, owner_id)
     images = await list_images(db, artwork.id)
     if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != {i.id for i in images}:
         await db.rollback()
@@ -219,7 +239,7 @@ async def move_image(
     db: AsyncSession, artwork_id: uuid.UUID, image_id: uuid.UUID, direction: int
 ) -> list[ArtworkImage]:
     """Swap an image with its neighbour (direction -1 = earlier, +1 = later)."""
-    artwork = await _lock_artwork(db, artwork_id)
+    artwork = await lock_artwork(db, artwork_id)
     images = await list_images(db, artwork.id)
     ids = [i.id for i in images]
     if image_id not in ids:
@@ -241,9 +261,12 @@ def sorted_by(images: list[ArtworkImage], ids: list[uuid.UUID]) -> list[ArtworkI
 
 
 async def set_primary(
-    db: AsyncSession, artwork_id: uuid.UUID, image_id: uuid.UUID
+    db: AsyncSession,
+    artwork_id: uuid.UUID,
+    image_id: uuid.UUID,
+    owner_id: uuid.UUID | None = None,
 ) -> list[ArtworkImage]:
-    artwork = await _lock_artwork(db, artwork_id)
+    artwork = await lock_artwork(db, artwork_id, owner_id)
     images = await list_images(db, artwork.id)
     target = next((i for i in images if i.id == image_id), None)
     if target is None:
