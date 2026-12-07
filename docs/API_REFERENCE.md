@@ -35,6 +35,8 @@ wishlist, or notification model/endpoint in the codebase.
 | POST | `/api/v1/auth/check-email` | ✅ (not in PRD — added for frontend form validation) |
 | GET | `/health` | ✅ |
 | POST | `/api/v1/auth/password/forgot` · `/reset` | 🚧 not built — needs an email-provider decision first |
+| GET / PATCH | `/api/v1/me/artist-profile` | ✅ (approved artists, see §3) |
+| PUT | `/api/v1/me/artist-profile/photo` | ✅ (see §3) |
 | GET / POST | `/api/v1/me/artist-application` | ✅ (see §3) |
 | PUT / DELETE | `/api/v1/me/artist-application/works/{slot}` | ✅ (see §3) |
 | POST | `/api/v1/me/artist-application/submit` | ✅ (see §3) |
@@ -55,9 +57,8 @@ wishlist, or notification model/endpoint in the codebase.
 
 Login is real now: `POST /auth/login` with `{email, password}` returns the same shape as
 `/register` (user + access token + refresh cookie). `GET /auth/me` returns the current user
-including `artist_status`, `is_admin`, and `artist_profile_id` (currently always `null` — no
-`artist_profiles` join wired into that response yet, even though the table exists post-approval;
-worth a small follow-up).
+including `artist_status`, `is_admin`, and `artist_profile_id` (the caller's artist profile UUID,
+or `null`).
 
 ---
 
@@ -146,13 +147,11 @@ Requires `Authorization: Bearer <access_token>`.
   ```jsonc
   { "id": "uuid", "email": "a@b.com", "full_name": "string", "avatar_url": null,
     "is_admin": false, "artist_status": "none", "must_change_password": false,
-    "artist_profile_id": null }
+    "artist_profile_id": null }   // UUID string once the user has an artist profile
   ```
   `artist_status` is one of `none` / `pending` / `approved` / `rejected` (see the artist
-  application flow below). `artist_profile_id` is currently **always `null`** — it isn't
-  populated from the `artist_profiles` table yet even after approval, though that table exists
-  and gets a row created on approval (§3, admin review queue). Small known gap, not a bug in the
-  approval flow itself — just an unwired field on this response.
+  application flow below). `artist_profile_id` is the caller's artist profile UUID, or `null` when
+  they have none. Gate artist screens on `artist_status == "approved"` and `artist_profile_id != null`.
 - `401` → `{"detail": "Not authenticated"}` (missing/invalid/expired token)
 
 ### `POST /api/v1/auth/refresh`
@@ -253,6 +252,57 @@ Requires `Authorization: Bearer <access_token>`. Revokes one of the caller's own
   registered); acceptable for v1 per how it's being used, flagging so it's a conscious choice.
 
 ---
+
+### My artist profile (`/me/artist-profile*`)
+
+`Authorization: Bearer <access_token>`. Always the caller's own profile; there is no id parameter.
+Errors common to all three, checked in this order:
+- `401` `{"detail": "Not authenticated"}` (missing/invalid token, or deactivated account)
+- `403` `{"detail": "password_change_required"}` (temporary password not yet changed)
+- `403` `{"detail": "Artist access required"}` (`artist_status` is not `approved`)
+- `404` `{"detail": "Artist profile not found"}` (approved, but no profile row)
+
+#### `GET /api/v1/me/artist-profile`
+
+- `200` ->
+  ```jsonc
+  { "display_name": "Elena Frost", "slug": "elena-frost", "primary_medium": "Oil",
+    "years_practising": 5, "statement": null, "website_url": "https://example.com",
+    "instagram": null, "location": "Pune", "avatar_url": null, "cover_image_url": null }
+  ```
+  `years_practising`, `statement`, `website_url`, `instagram`, `location`, `avatar_url` and
+  `cover_image_url` are nullable.
+
+#### `PATCH /api/v1/me/artist-profile`
+
+JSON body, all keys optional, only the keys sent change: `display_name`, `primary_medium`,
+`years_practising`, `statement`, `website_url`, `instagram`, `location`. Strings are trimmed;
+`null` or blank clears an optional field. `slug` never changes; it and any other unknown key
+(including `avatar_url`, `cover_image_url`) are ignored.
+- `200` -> same shape as `GET`
+- `422` field errors, nothing saved: `{"detail": {"<field>": ["<message>"]}}`
+
+  | Field | Rule | Message |
+  | --- | --- | --- |
+  | `display_name` | required, 200 max | `Tell us your display name.` / `The display name can be at most 200 characters.` |
+  | `primary_medium` | required, 200 max | `Tell us your primary medium.` / `The primary medium can be at most 200 characters.` |
+  | `years_practising` | 0 to 100 | `Enter a whole number from 0 to 100.` |
+  | `website_url` | `https://` with a host, 500 max | `Enter a full web address starting with https://.` |
+  | `statement` / `instagram` / `location` | 5000 / 100 / 200 max | `This can be at most N characters.` |
+
+  A wrong JSON type (e.g. `"years_practising": "abc"`) gets FastAPI's list-shaped `422` instead.
+
+#### `PUT /api/v1/me/artist-profile/photo`
+
+`multipart/form-data` with one part, `file` (JPEG, PNG or WebP, 15 MB max). Re-encoded to an 800px
+WebP with metadata stripped. Replaces `avatar_url`; the previous object is deleted only after the
+new one is saved, and only if it is one of this environment's own uploads. On any error the old
+photo is untouched.
+- `200` -> `{"avatar_url": "https://..."}`
+- `413` `{"detail": "Image is too large. The maximum size is 15 MB."}` (or the megapixel message)
+- `422` `{"detail": "That file is not a valid JPEG, PNG or WebP image."}` (missing `file` part: FastAPI's list-shaped `422`)
+- `502` `{"detail": "Could not store the image."}`
+- `503` `{"detail": "Image storage is not configured."}`
 
 ### Artist applications (`/me/artist-application*`)
 
@@ -641,13 +691,13 @@ no reason to show an empty directory entry for someone with nothing published ye
   ```jsonc
   { "items": [
     { "slug": "elena-frost", "display_name": "Elena Frost", "primary_medium": "Oil painting",
-      "cover_image_url": null, "is_featured": false }
+      "cover_image_url": null, "avatar_url": null, "is_featured": false }
   ], "next_cursor": "opaque-string-or-null", "teaser": false }
   ```
 
 #### `GET /api/v1/artists/{slug}`
 
-Card shape plus `statement`, `years_practising`, `website_url`, `instagram`, `approved_at`, and
+Card shape (including the nullable `avatar_url`, the artist's profile photo) plus `statement`, `years_practising`, `website_url`, `instagram`, `approved_at`, and
 `works` (their published artworks, using the artwork card shape above, unpaginated — a
 reasonable list size for one artist's page). **No** publicly-visible-artwork filter here (unlike
 the list endpoint) — a direct link to an approved artist's profile resolves even before they have
