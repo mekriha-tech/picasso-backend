@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Review queue{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <h1>Review queue <span class="badge">{{ rows|length }} waiting</span></h1>
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if rows %}
+    <table>
+      <tr><th>Photo</th><th>Title</th><th>Artist</th><th>Submitted (UTC)</th></tr>
+      {% for artwork, artist_name, thumbnail in rows %}
+        <tr>
+          <td>{% if thumbnail %}<img src="{{ thumbnail }}" alt="" width="80">{% endif %}</td>
+          <td><a href="/admin/reviews/{{ artwork.id }}">{{ artwork.title }}</a></td>
+          <td>{{ artist_name }}</td>
+          <td>{{ artwork.submitted_at.strftime("%Y-%m-%d %H:%M") if artwork.submitted_at else "" }}</td>
+        </tr>
+      {% endfor %}
+    </table>
+  {% else %}
+    <p>Nothing is waiting for review.</p>
+  {% endif %}
+{% endblock %}

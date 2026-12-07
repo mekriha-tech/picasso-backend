@@ -15,6 +15,8 @@ class StudioArtworkCard(BaseModel):
     primary_image_url: str | None
     primary_preview_url: str | None
     created_at: datetime
+    review_note: str | None
+    approved: bool
 
 
 class StudioArtworkOut(StudioArtworkCard):
@@ -39,6 +41,7 @@ class StudioArtworkPage(BaseModel):
 
 class StudioStatusCounts(BaseModel):
     draft: int
+    pending_review: int
     published: int
     reserved: int
     sold: int
@@ -62,7 +65,8 @@ class StudioOverviewOut(BaseModel):
 class StudioArtworkWrite(BaseModel):
     """Body of both create (`title` required) and PATCH (only sent keys change). Unknown keys,
     including `status`, `sold`, `sold_price`, `is_featured` and `artist_id`, are ignored.
-    Money and centimetres must be strings; a JSON number is rejected."""
+    Money and centimetres must be strings; a JSON number is rejected. `listing_type` and `price`
+    are set by an admin: only null, `display` or the current value are accepted."""
 
     title: str | None = None
     description: str | None = None

@@ -26,16 +26,18 @@ from tests.test_artist_identity import api, auth, h, mk_artist, storage  # noqa:
 BASE = "/api/v1/studio/artworks"
 OVERVIEW = "/api/v1/studio/overview"
 CARD_KEYS = {"id", "title", "slug", "listing_type", "status", "primary_image_url",
-             "primary_preview_url", "created_at"}
+             "primary_preview_url", "created_at", "review_note", "approved"}
 DETAIL_KEYS = {
     "id", "slug", "title", "description", "year", "medium", "dimensions", "width_cm",
     "height_cm", "category", "listing_type", "price", "status", "sold", "primary_image_url",
-    "primary_preview_url",
-    "created_at", "updated_at",
+    "primary_preview_url", "created_at", "updated_at", "review_note", "approved",
 }
-LOCKED = "Sold or reserved artworks can't change title, price or listing type."
+LOCKED = (
+    "This artwork has been approved, so only its description can be changed. "
+    "Contact us to change anything else."
+)
+SET_PRICE = "Picasso sets the price. Leave it empty."
 REMOVED = "This artwork has been removed and can't be changed."
-AUCTION = "Auction listings can't be created here yet."
 
 
 @pytest.fixture
@@ -104,6 +106,8 @@ def all_routes():
         ("GET", f"{BASE}/{a}", {}),
         ("PATCH", f"{BASE}/{a}", {"json": {"title": "x"}}),
         ("DELETE", f"{BASE}/{a}", {}),
+        ("POST", f"{BASE}/{a}/submit", {}),
+        ("POST", f"{BASE}/{a}/withdraw", {}),
         ("POST", f"{BASE}/{a}/publish", {}),
         ("POST", f"{BASE}/{a}/unlist", {}),
         ("GET", f"{BASE}/{a}/images", {}),
@@ -187,7 +191,7 @@ def test_image_of_another_artwork_cannot_be_reached_through_mine(h, api, me, oth
 def test_create_makes_a_draft_for_the_caller_and_ignores_protected_fields(h, api, me, other):
     r = api.post(BASE, headers=me.h, json={
         "title": " Blue Hour ", "artist_id": str(other.pid), "status": "published", "sold": True,
-        "sold_price": "5.00", "is_featured": True, "listing_type": "sale", "price": "16000",
+        "sold_price": "5.00", "is_featured": True, "listing_type": "display",
         "width_cm": "60", "height_cm": "90.5", "year": 2024, "medium": "Oil on canvas",
         "description": "d", "dimensions": "60 x 90 cm", "category": "Landscape",
     })
@@ -196,9 +200,9 @@ def test_create_makes_a_draft_for_the_caller_and_ignores_protected_fields(h, api
     assert set(body) == DETAIL_KEYS
     assert (body["title"], body["slug"], body["status"], body["sold"]) == (
         "Blue Hour", "blue-hour", "draft", False)
-    assert (body["price"], body["width_cm"], body["height_cm"]) == ("16000.00", "60.00", "90.50")
+    assert (body["price"], body["width_cm"], body["height_cm"]) == (None, "60.00", "90.50")
     art = row(h, uuid.UUID(body["id"]))
-    assert art.artist_id == me.pid and art.sold_price is None and art.price == Decimal("16000.00")
+    assert art.artist_id == me.pid and art.sold_price is None and art.price is None
 
 
 def test_create_defaults_to_display_and_unique_slug(api, me):
@@ -211,14 +215,6 @@ def test_create_defaults_to_display_and_unique_slug(api, me):
 @pytest.mark.parametrize("payload, field, message", [
     ({}, "title", "Give the artwork a title."),
     ({"title": "  "}, "title", "Give the artwork a title."),
-    ({"title": "t", "listing_type": "sale"}, "price",
-     "A price is required for items listed for sale."),
-    ({"title": "t", "listing_type": "sale", "price": "0"}, "price", "Price must be greater than 0."),
-    ({"title": "t", "listing_type": "sale", "price": "1.005"}, "price",
-     "Price can have at most 2 decimal places."),
-    ({"title": "t", "price": "10"}, "price", "Items on display only can't have a price."),
-    ({"title": "t", "listing_type": "auction"}, "listing_type", AUCTION),
-    ({"title": "t", "listing_type": "rent"}, "listing_type", "Choose a listing type."),
     ({"title": "t", "year": 3}, "year", None),
 ])
 def test_create_validation(api, me, payload, field, message):
@@ -231,7 +227,7 @@ def test_create_validation(api, me, payload, field, message):
 
 
 def test_money_must_be_sent_as_a_string(api, me):
-    r = api.post(BASE, headers=me.h, json={"title": "t", "listing_type": "sale", "price": 10.5})
+    r = api.post(BASE, headers=me.h, json={"title": "t", "price": 10.5})
     assert r.status_code == 422
 
 
@@ -289,8 +285,8 @@ def test_overview(h, api, me, other):
     mk_art(h, other.pid)
     body = api.get(OVERVIEW, headers=me.h).json()
     assert body["total"] == 6
-    assert body["by_status"] == {"draft": 5, "published": 1, "reserved": 0, "sold": 0,
-                                 "unlisted": 0, "removed": 0}
+    assert body["by_status"] == {"draft": 5, "pending_review": 0, "published": 1, "reserved": 0,
+                                 "sold": 0, "unlisted": 0, "removed": 0}
     assert body["by_listing_type"] == {"sale": 1, "auction": 0, "display": 5}
     assert [i["id"] for i in body["recent"]] == [str(i) for i in [newest, *ids[:0:-1]]]
     assert set(body["recent"][0]) == CARD_KEYS
@@ -315,25 +311,10 @@ def test_patch_changes_only_sent_fields(h, api, me, other):
     assert patch(api, aid, me, description=None).json()["description"] is None
 
 
-def test_listing_type_cycle(h, api, me):
-    aid = mk_art(h, me.pid)
-    r = patch(api, aid, me, listing_type="sale")
-    assert r.json()["detail"] == {"price": ["A price is required for items listed for sale."]}
-    r = patch(api, aid, me, listing_type="sale", price="500")
-    assert (r.json()["listing_type"], r.json()["price"]) == ("sale", "500.00")
-    # switching to display drops the old price without the client having to clear it
-    r = patch(api, aid, me, listing_type="display")
-    assert (r.status_code, r.json()["price"]) == (200, None)
-    r = patch(api, aid, me, price="5")
-    assert r.status_code == 422
-    r = patch(api, aid, me, listing_type="auction")
-    assert (r.status_code, r.json()["detail"]) == (422, {"listing_type": [AUCTION]})
-
-
 def test_published_artwork_cannot_lose_publish_fields(h, api, me):
     aid = mk_art(h, me.pid, status=ArtworkStatus.published, images=1)
     for changes in ({"year": None}, {"medium": ""}, {"title": ""}):
-        assert patch(api, aid, me, **changes).status_code == 422, changes
+        assert patch(api, aid, me, **changes).status_code == 409, changes
     assert row(h, aid).year == 2024
 
 
@@ -344,10 +325,10 @@ def test_published_artwork_cannot_lose_publish_fields(h, api, me):
 ])
 def test_sold_or_reserved_locks_price_type_and_title(h, api, me, fields):
     aid = mk_art(h, me.pid, images=1, **fields)
-    other_type = "display" if fields.get("listing_type") == ListingType.sale else "sale"
-    for changes in ({"title": "X"}, {"price": "999"}, {"listing_type": other_type}):
-        r = patch(api, aid, me, **changes)
-        assert (r.status_code, r.json()["detail"]) == (409, LOCKED), changes
+    r = patch(api, aid, me, title="X")
+    assert (r.status_code, r.json()["detail"]) == (409, LOCKED)
+    r = patch(api, aid, me, price="999")
+    assert (r.status_code, r.json()["detail"]) == (422, {"price": [SET_PRICE]})
     current = api.get(f"{BASE}/{aid}", headers=me.h).json()
     # a form that re-sends unchanged values while editing the story is fine
     r = patch(api, aid, me, title=current["title"], price=current["price"],
@@ -357,27 +338,25 @@ def test_sold_or_reserved_locks_price_type_and_title(h, api, me, fields):
 
 # ---- publish / unlist ----
 
-def test_publish_requires_year_medium_and_image(h, api, me):
+def test_republish_requires_year_medium_and_image(h, api, me):
     for fields, images, message in (
         ({"year": None}, 1, "Artwork needs a title, year, and medium before it can be published."),
         ({"medium": None}, 1, "Artwork needs a title, year, and medium before it can be published."),
         ({"title": ""}, 1, "Artwork needs a title, year, and medium before it can be published."),
         ({}, 0, "Artwork needs at least one image before it can be published."),
     ):
-        aid = mk_art(h, me.pid, images=images, **fields)
+        aid = mk_art(h, me.pid, images=images, status=ArtworkStatus.unlisted,
+                     published_at=at(1), **fields)
         r = api.post(f"{BASE}/{aid}/publish", headers=me.h)
         assert (r.status_code, r.json()["detail"]) == (409, message)
-        assert row(h, aid).status == ArtworkStatus.draft
+        assert row(h, aid).status == ArtworkStatus.unlisted
 
 
-def test_publish_unlist_round_trip(h, api, me):
-    aid = mk_art(h, me.pid, images=1)
-    r = api.post(f"{BASE}/{aid}/publish", headers=me.h)
-    assert (r.status_code, r.json()["status"]) == (200, "published") and set(r.json()) == DETAIL_KEYS
-    assert row(h, aid).published_at is not None
+def test_unlist_republish_round_trip(h, api, me):
+    aid = mk_art(h, me.pid, images=1, status=ArtworkStatus.published, published_at=at(1))
     assert api.post(f"{BASE}/{aid}/publish", headers=me.h).status_code == 409
     r = api.post(f"{BASE}/{aid}/unlist", headers=me.h)
-    assert (r.status_code, r.json()["status"]) == (200, "unlisted")
+    assert (r.status_code, r.json()["status"]) == (200, "unlisted") and set(r.json()) == DETAIL_KEYS
     r = api.post(f"{BASE}/{aid}/unlist", headers=me.h)
     assert (r.status_code, r.json()["detail"]) == (409, "Only published artworks can be unlisted.")
     assert api.post(f"{BASE}/{aid}/publish", headers=me.h).json()["status"] == "published"
@@ -412,7 +391,7 @@ def test_removed_artwork_is_read_only_for_the_artist(h, api, me):
 # ---- delete ----
 
 def test_delete_is_soft(h, api, me):
-    aid = mk_art(h, me.pid, images=1, status=ArtworkStatus.published)
+    aid = mk_art(h, me.pid, images=1)
     assert api.delete(f"{BASE}/{aid}", headers=me.h).status_code == 204
     art = row(h, aid)
     assert art.deleted_at is not None and art.status == ArtworkStatus.removed
@@ -454,8 +433,8 @@ def test_upload_several_files_and_manage(h, api, me, storage):
     assert [i["id"] for i in r.json() if i["is_primary"]] == [b]
     assert api.delete(f"{base}/{a}", headers=me.h).status_code == 204
     assert api.delete(f"{base}/{a}", headers=me.h).json() == {"detail": "Image not found"}
-    assert api.post(f"{BASE}/{aid}/publish", headers=me.h).status_code == 200
-    assert api.delete(f"{base}/{b}", headers=me.h).status_code == 409  # rule 10
+    assert api.post(f"{BASE}/{aid}/submit", headers=me.h).status_code == 200
+    assert api.delete(f"{base}/{b}", headers=me.h).status_code == 409  # frozen while in review
 
 
 def test_one_bad_file_does_not_block_the_batch(h, api, me):

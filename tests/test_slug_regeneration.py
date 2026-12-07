@@ -255,15 +255,13 @@ def test_studio_patch_returns_the_new_slug(h, api, me):
 
 def test_studio_slug_fixed_after_publish_unlist_republish(h, api, me):
     aid = mk_art(h, me.pid, slug="blue-hour", images=1)
-
-    def patch(title):
-        r = api.patch(f"{BASE}/{aid}", json={"title": title}, headers=me.h)
-        assert r.status_code == 200, r.text
-        assert r.json()["slug"] == "blue-hour"
-
-    for step in ("publish", "unlist", "publish"):
+    set_status(h, aid, "published")  # approval is the admin's
+    for step in ("unlist", "publish"):
         assert api.post(f"{BASE}/{aid}/{step}", headers=me.h).status_code == 200
-        patch(f"After {step}")
+        r = api.patch(f"{BASE}/{aid}", json={"title": f"After {step}"}, headers=me.h)
+        assert r.status_code == 409  # approved: the artist can't retitle at all (issue #59)
+        assert row(h, aid).slug == "blue-hour"
+    assert retitle(h, aid, "Admin Rename").slug == "blue-hour"
 
 
 # ---- migration backfill ----------------------------------------------------------------------
@@ -274,9 +272,9 @@ def alembic_config(buffer=None):
     return config
 
 
-def test_single_head_follows_the_previous_one():
+def test_single_head_and_the_backfill_follows_the_previous_one():
     script = ScriptDirectory.from_config(alembic_config())
-    assert script.get_heads() == [REVISION]
+    assert len(script.get_heads()) == 1
     assert script.get_revision(REVISION).down_revision == "c9f4a2e7b1d5"
 
 

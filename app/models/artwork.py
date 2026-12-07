@@ -18,6 +18,7 @@ class ListingType(str, enum.Enum):
 
 class ArtworkStatus(str, enum.Enum):
     draft = "draft"
+    pending_review = "pending_review"
     published = "published"
     reserved = "reserved"
     sold = "sold"
@@ -66,6 +67,10 @@ class Artwork(Base):
     # Name of the uploaded photo for bulk-added drafts, used only to match CSV rows to drafts.
     # Admin-only: never a storage key, never in public responses.
     original_filename: Mapped[str | None] = mapped_column(Text)
+    # What the admin asked the artist to change. Only ever set on a draft that was sent back.
+    review_note: Mapped[str | None] = mapped_column(Text)
+    # When it last entered the review queue; NULL unless pending_review.
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     view_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

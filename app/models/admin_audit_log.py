@@ -28,6 +28,10 @@ class AdminAuditLog(Base):
     actor_email: Mapped[str] = mapped_column(Text, nullable=False)
     target_email: Mapped[str] = mapped_column(Text, nullable=False)
     action: Mapped[str] = mapped_column(Text, nullable=False)
+    # Set for actions on an artwork (the target user is then its artist).
+    artwork_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("artworks.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

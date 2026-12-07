@@ -2,7 +2,7 @@
 {% block title %}{% if artwork %}Edit artwork{% else %}New artwork{% endif %}{% endblock %}
 {% block body %}
   <nav>
-    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
     <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
   </nav>
   <h1>{% if artwork %}Edit: {{ artwork.title }}{% else %}New artwork{% endif %}</h1>
@@ -71,6 +71,9 @@
 
   {% if artwork %}
     <h2>Status</h2>
+    {% if artwork.status.value == "pending_review" %}
+      <p class="notice">The artist is waiting for a review. <a href="/admin/reviews/{{ artwork.id }}">Approve or send back</a></p>
+    {% endif %}
     <p>Current status: <span class="badge">{{ artwork.status.value }}</span>
       (publishing needs a title, year, medium and at least one image)</p>
     <form class="inline" method="post" action="/admin/artworks/{{ artwork.id }}/status?next=edit">

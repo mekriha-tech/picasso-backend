@@ -120,13 +120,17 @@ def test_studio_list_overview_and_detail(api, me, works):
 def test_studio_writes_return_it(api, h, me):
     aid, _slug, preview = mk_work(h, me.pid, "stored", status=ArtworkStatus.draft)
     base = f"{V1}/studio/artworks/{aid}"
-    for response in (
-        api.patch(base, json={"description": "d"}, headers=me.h),
-        api.post(f"{base}/publish", headers=me.h),
-        api.post(f"{base}/unlist", headers=me.h),
+    live, _slug, live_preview = mk_work(h, me.pid, "stored", 1)  # published, so approved
+    approved = f"{V1}/studio/artworks/{live}"
+    for response, expect in (
+        (api.patch(base, json={"description": "d"}, headers=me.h), preview),
+        (api.post(f"{base}/submit", headers=me.h), preview),
+        (api.post(f"{base}/withdraw", headers=me.h), preview),
+        (api.post(f"{approved}/unlist", headers=me.h), live_preview),
+        (api.post(f"{approved}/publish", headers=me.h), live_preview),
     ):
         assert response.status_code == 200, response.text
-        assert response.json()["primary_preview_url"] == preview
+        assert response.json()["primary_preview_url"] == expect
     created = api.post(f"{V1}/studio/artworks", json={"title": "New"}, headers=me.h)
     assert created.status_code == 201
     assert created.json()["primary_preview_url"] is None

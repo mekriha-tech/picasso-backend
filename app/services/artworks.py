@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -99,6 +100,38 @@ async def lock_current(db: AsyncSession, artwork: Artwork) -> None:
         raise ArtworkGoneError("Artwork not found.")
 
 
+async def check_publishable(db: AsyncSession, artwork: Artwork) -> None:
+    """PRD rule 10. Also what an artwork needs before it can be submitted for review."""
+    if not artwork.title or not artwork.year or not artwork.medium:
+        raise ArtworkNotPublishableError(
+            "Artwork needs a title, year, and medium before it can be published."
+        )
+    image_result = await db.execute(
+        select(ArtworkImage.id).where(ArtworkImage.artwork_id == artwork.id).limit(1)
+    )
+    if image_result.first() is None:
+        raise ArtworkNotPublishableError(
+            "Artwork needs at least one image before it can be published."
+        )
+
+
+def apply_status(artwork: Artwork, new_status: ArtworkStatus) -> None:
+    """The bookkeeping of every status change. The caller locks the row, runs any checks and
+    commits."""
+    # Read before the status changes: leaving a public status must not forget that the work was
+    # published, even on a row that has no date yet.
+    published = new_status.value in PUBLIC_ARTWORK_STATUSES or has_been_published(artwork)
+    if new_status != artwork.status:
+        artwork.submitted_at = (
+            datetime.now(timezone.utc) if new_status == ArtworkStatus.pending_review else None
+        )
+    if new_status != ArtworkStatus.draft:
+        artwork.review_note = None
+    artwork.status = new_status
+    if published and artwork.published_at is None:
+        artwork.published_at = func.now()
+
+
 async def set_artwork_status(db: AsyncSession, artwork: Artwork, new_status: str) -> Artwork:
     valid_statuses = {s.value for s in ArtworkStatus}
     if new_status not in valid_statuses:
@@ -106,21 +139,8 @@ async def set_artwork_status(db: AsyncSession, artwork: Artwork, new_status: str
 
     await lock_current(db, artwork)
     if new_status in PUBLIC_ARTWORK_STATUSES:
-        if not artwork.title or not artwork.year or not artwork.medium:
-            raise ArtworkNotPublishableError(
-                "Artwork needs a title, year, and medium before it can be published."
-            )
-        image_result = await db.execute(
-            select(ArtworkImage.id).where(ArtworkImage.artwork_id == artwork.id).limit(1)
-        )
-        if image_result.first() is None:
-            raise ArtworkNotPublishableError(
-                "Artwork needs at least one image before it can be published."
-            )
-
-    artwork.status = ArtworkStatus(new_status)
-    if new_status in PUBLIC_ARTWORK_STATUSES and artwork.published_at is None:
-        artwork.published_at = func.now()
+        await check_publishable(db, artwork)
+    apply_status(artwork, ArtworkStatus(new_status))
     await db.commit()
     await db.refresh(artwork)
     return artwork

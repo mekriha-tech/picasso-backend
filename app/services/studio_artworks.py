@@ -5,6 +5,10 @@ found"), what she may not change, and the status transitions she may make. Field
 rules 8 and 10, slugs, publish checks and soft delete are the same code the admin panel uses
 (app.services.artwork_admin / artworks).
 
+Approval (issue #59): she submits a draft for review and an admin prices and approves it, or sends
+it back. Price and listing type are never hers to set. While in review the work is frozen; once
+approved (ever published) only its description changes, and she can unlist and republish it.
+
 `owner_id` is always the caller's own artist profile id, taken from the auth gate and never from
 the request. Every mutation locks the artwork row first.
 """
@@ -18,21 +22,45 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.services import artwork_admin
 from app.services import artworks as artworks_service
-from app.services.artwork_images import ARTWORK_NOT_FOUND, ArtworkNotFoundError, lock_artwork
+from app.services.artwork_images import (
+    ARTWORK_NOT_FOUND,
+    PENDING_LOCKED,
+    ArtworkNotFoundError,
+    lock_artwork,
+)
 from app.services.pagination import decode_cursor, encode_cursor
 
 RECENT_LIMIT = 5
 
-# The only fields an artist can set. Anything else in a request (status, sold, sold_price,
-# is_featured, artist_id, slug) is dropped.
+# The only fields an artist can set. `listing_type` and `price` are checked separately and never
+# written; anything else in a request (status, sold, sold_price, is_featured, artist_id, slug) is
+# dropped.
 EDITABLE_FIELDS = (
-    "title", "description", "year", "medium", "dimensions", "width_cm", "height_cm",
-    "category", "listing_type", "price",
+    "title", "description", "year", "medium", "dimensions", "width_cm", "height_cm", "category",
 )
+DECIMAL_FIELDS = ("width_cm", "height_cm")
 
-LOCKED_MESSAGE = "Sold or reserved artworks can't change title, price or listing type."
+PRICE_SET_BY_ADMIN = "Picasso sets the price. Leave it empty."
+LISTING_SET_BY_ADMIN = 'Picasso decides whether a work is for sale. Choose "On display".'
+APPROVED_EDIT = (
+    "This artwork has been approved, so only its description can be changed. "
+    "Contact us to change anything else."
+)
+APPROVED_DELETE = (
+    "This artwork has been approved, so you can't delete it. Contact us to have it removed."
+)
+NEEDS_REVIEW_MESSAGE = (
+    "This artwork needs approval before it can be published. Submit it for review."
+)
+UNAPPROVED_UNLISTED_MESSAGE = "This artwork hasn't been approved yet. Contact us to publish it."
+PENDING_PUBLISH_MESSAGE = (
+    "This artwork is already waiting for review. It will be published once it is approved."
+)
 PUBLISH_STATE_MESSAGE = "Only draft or unlisted artworks can be published."
 UNLIST_STATE_MESSAGE = "Only published artworks can be unlisted."
+ALREADY_PENDING_MESSAGE = "This artwork is already waiting for review."
+SUBMIT_STATE_MESSAGE = "Only draft artworks can be submitted for review."
+WITHDRAW_STATE_MESSAGE = "Only artworks waiting for review can be withdrawn."
 
 
 class ArtworkConflictError(Exception):
@@ -53,6 +81,8 @@ def card_view(artwork: Artwork, preview_url: str | None) -> dict:
         "primary_image_url": artwork.primary_image_url,
         "primary_preview_url": preview_url,
         "created_at": artwork.created_at,
+        "review_note": artwork.review_note,
+        "approved": artworks_service.has_been_published(artwork),
     }
 
 
@@ -148,20 +178,10 @@ async def overview(db: AsyncSession, owner_id: uuid.UUID) -> dict:
 
 
 def _form_value(value) -> str:
-    if value is None:
-        return ""
-    return value.value if isinstance(value, ListingType) else str(value)
+    return "" if value is None else str(value)
 
 
-async def create_own_artwork(db: AsyncSession, owner_id: uuid.UUID, data: dict) -> Artwork:
-    """Always a draft for the caller's own profile. Raises ArtworkValidationError."""
-    raw = {name: _form_value(data.get(name)) for name in EDITABLE_FIELDS}
-    raw["listing_type"] = raw["listing_type"] or ListingType.display.value
-    raw["artist_id"] = str(owner_id)
-    return await artwork_admin.create_artwork(db, raw)
-
-
-def _same_price(raw: str, current) -> bool:
+def _same_decimal(raw: str, current) -> bool:
     if not raw.strip():
         return current is None
     try:
@@ -170,32 +190,72 @@ def _same_price(raw: str, current) -> bool:
         return False
 
 
+def _admin_field_errors(data: dict, listing_type: ListingType, price) -> dict[str, str]:
+    """Errors for an attempt to set what only an admin sets. Absent, null, blank, `display` and an
+    echo of the current value are all accepted, and none of them changes anything."""
+    errors = {}
+    sent_type = (data.get("listing_type") or "").strip()
+    if sent_type not in ("", ListingType.display.value, listing_type.value):
+        errors["listing_type"] = LISTING_SET_BY_ADMIN
+    sent_price = (data.get("price") or "").strip()
+    if sent_price and not _same_decimal(sent_price, price):
+        errors["price"] = PRICE_SET_BY_ADMIN
+    return errors
+
+
+def _changed(artwork: Artwork, data: dict) -> dict[str, str]:
+    """The sent editable fields whose value really differs from the stored one."""
+    changed = {}
+    for name in EDITABLE_FIELDS:
+        if name not in data:
+            continue
+        raw, current = _form_value(data[name]), getattr(artwork, name)
+        if name in DECIMAL_FIELDS:
+            same = _same_decimal(raw, current)
+        else:
+            same = raw.replace("\r\n", "\n").strip() == _form_value(current).strip()
+        if not same:
+            changed[name] = raw
+    return changed
+
+
+async def create_own_artwork(db: AsyncSession, owner_id: uuid.UUID, data: dict) -> Artwork:
+    """Always an unpriced display draft for the caller's own profile. Raises
+    ArtworkValidationError."""
+    errors = _admin_field_errors(data, ListingType.display, None)
+    if errors:
+        raise artwork_admin.ArtworkValidationError(errors)
+    raw = {name: _form_value(data.get(name)) for name in EDITABLE_FIELDS}
+    raw.update(artist_id=str(owner_id), listing_type=ListingType.display.value, price="")
+    return await artwork_admin.create_artwork(db, raw)
+
+
+async def _refuse(db: AsyncSession, message: str):
+    await db.rollback()  # releases the row lock
+    raise ArtworkConflictError(message)
+
+
 async def update_own_artwork(
-    db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID, changes: dict
+    db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID, data: dict
 ) -> Artwork:
     """PATCH semantics: only the supplied fields change; null or blank clears an optional one."""
     artwork = await lock_artwork(db, artwork_id, owner_id)
-    changes = {k: v for k, v in changes.items() if k in EDITABLE_FIELDS}
-    raw = {name: _form_value(getattr(artwork, name)) for name in EDITABLE_FIELDS}
-    raw.update({name: _form_value(value) for name, value in changes.items()})
-    raw["listing_type"] = raw["listing_type"] or artwork.listing_type.value
+    changed = _changed(artwork, data)
+    errors = _admin_field_errors(data, artwork.listing_type, artwork.price)
 
-    if artwork.sold or artwork.status in (ArtworkStatus.reserved, ArtworkStatus.sold):
-        # Re-sending an unchanged value (a form posting every field) is not an edit.
-        if (
-            raw["title"].strip() != artwork.title.strip()
-            or raw["listing_type"] != artwork.listing_type.value
-            or not _same_price(raw["price"], artwork.price)
-        ):
-            await db.rollback()
-            raise ArtworkConflictError(LOCKED_MESSAGE)
-    elif (
-        raw["listing_type"] == ListingType.display.value
-        and artwork.listing_type != ListingType.display
-        and "price" not in changes
-    ):
-        raw["price"] = ""  # rule 8: display has no price; switching type drops the old one
+    if artwork.status == ArtworkStatus.pending_review and (changed or errors):
+        await _refuse(db, PENDING_LOCKED)
+    if errors:
+        await db.rollback()
+        raise artwork_admin.ArtworkValidationError(errors)
+    if artworks_service.has_been_published(artwork) and set(changed) - {"description"}:
+        await _refuse(db, APPROVED_EDIT)
+    if not changed:
+        await db.commit()
+        await db.refresh(artwork)
+        return artwork
 
+    raw = {**artwork_admin.form_values(artwork), **changed}
     try:
         return await artwork_admin.update_artwork(db, artwork, raw)
     except artwork_admin.ArtworkValidationError:
@@ -203,13 +263,51 @@ async def update_own_artwork(
         raise
 
 
-async def publish_own_artwork(
+async def _move(db: AsyncSession, artwork: Artwork, status: ArtworkStatus) -> Artwork:
+    artworks_service.apply_status(artwork, status)
+    await db.commit()
+    await db.refresh(artwork)
+    return artwork
+
+
+async def submit_own_artwork(
     db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID
 ) -> Artwork:
     artwork = await lock_artwork(db, artwork_id, owner_id)
-    if artwork.status not in (ArtworkStatus.draft, ArtworkStatus.unlisted):
+    if artwork.status == ArtworkStatus.pending_review:
+        await _refuse(db, ALREADY_PENDING_MESSAGE)
+    if artwork.status != ArtworkStatus.draft:
+        await _refuse(db, SUBMIT_STATE_MESSAGE)
+    try:
+        await artworks_service.check_publishable(db, artwork)
+    except artworks_service.ArtworkNotPublishableError:
         await db.rollback()
-        raise ArtworkConflictError(PUBLISH_STATE_MESSAGE)
+        raise
+    return await _move(db, artwork, ArtworkStatus.pending_review)
+
+
+async def withdraw_own_artwork(
+    db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID
+) -> Artwork:
+    artwork = await lock_artwork(db, artwork_id, owner_id)
+    if artwork.status != ArtworkStatus.pending_review:
+        await _refuse(db, WITHDRAW_STATE_MESSAGE)
+    return await _move(db, artwork, ArtworkStatus.draft)
+
+
+async def publish_own_artwork(
+    db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID
+) -> Artwork:
+    """Only puts an already approved, unlisted work back. First publication is the admin's."""
+    artwork = await lock_artwork(db, artwork_id, owner_id)
+    if artwork.status == ArtworkStatus.pending_review:
+        await _refuse(db, PENDING_PUBLISH_MESSAGE)
+    if artwork.status == ArtworkStatus.draft:
+        await _refuse(db, NEEDS_REVIEW_MESSAGE)
+    if artwork.status != ArtworkStatus.unlisted:
+        await _refuse(db, PUBLISH_STATE_MESSAGE)
+    if not artworks_service.has_been_published(artwork):
+        await _refuse(db, UNAPPROVED_UNLISTED_MESSAGE)
     try:
         # Rule 10 lives in set_artwork_status, shared with the admin endpoints.
         return await artworks_service.set_artwork_status(db, artwork, ArtworkStatus.published.value)
@@ -223,15 +321,13 @@ async def unlist_own_artwork(
 ) -> Artwork:
     artwork = await lock_artwork(db, artwork_id, owner_id)
     if artwork.status != ArtworkStatus.published:
-        await db.rollback()
-        raise ArtworkConflictError(UNLIST_STATE_MESSAGE)
+        await _refuse(db, UNLIST_STATE_MESSAGE)
     return await artworks_service.set_artwork_status(db, artwork, ArtworkStatus.unlisted.value)
 
 
 async def delete_own_artwork(db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID) -> None:
     artwork = await lock_artwork(db, artwork_id, owner_id)
-    try:
-        await artwork_admin.delete_artwork(db, artwork)  # soft; refuses sold and reserved
-    except artwork_admin.ArtworkNotDeletableError:
-        await db.rollback()
-        raise
+    # Reserved and sold works are covered: both count as approved.
+    if artworks_service.has_been_published(artwork):
+        await _refuse(db, APPROVED_DELETE)
+    await artwork_admin.delete_artwork(db, artwork)  # soft
