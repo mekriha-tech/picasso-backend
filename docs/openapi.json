@@ -905,6 +905,17 @@
             ],
             "title": "Primary Image Url"
           },
+          "primary_preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Preview Url"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -950,6 +961,7 @@
           "title",
           "artist",
           "primary_image_url",
+          "primary_preview_url",
           "medium",
           "dimensions",
           "year",
@@ -1074,6 +1086,17 @@
             ],
             "title": "Primary Image Url"
           },
+          "primary_preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Preview Url"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -1134,6 +1157,7 @@
           "title",
           "artist",
           "primary_image_url",
+          "primary_preview_url",
           "medium",
           "dimensions",
           "year",
@@ -1187,6 +1211,17 @@
             ],
             "title": "Primary Image Url"
           },
+          "primary_preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Preview Url"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -1208,6 +1243,7 @@
           "listing_type",
           "status",
           "primary_image_url",
+          "primary_preview_url",
           "created_at"
         ],
         "title": "ArtworkOut",
@@ -1446,6 +1482,17 @@
             ],
             "title": "Primary Image Url"
           },
+          "primary_preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Preview Url"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -1524,6 +1571,7 @@
           "title",
           "artist",
           "primary_image_url",
+          "primary_preview_url",
           "medium",
           "dimensions",
           "year",
@@ -2022,6 +2070,17 @@
             ],
             "title": "Primary Image Url"
           },
+          "primary_preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Preview Url"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -2042,6 +2101,7 @@
           "listing_type",
           "status",
           "primary_image_url",
+          "primary_preview_url",
           "created_at"
         ],
         "title": "StudioArtworkCard",
@@ -2141,6 +2201,17 @@
             ],
             "title": "Primary Image Url"
           },
+          "primary_preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Preview Url"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -2192,6 +2263,7 @@
           "listing_type",
           "status",
           "primary_image_url",
+          "primary_preview_url",
           "created_at",
           "description",
           "year",

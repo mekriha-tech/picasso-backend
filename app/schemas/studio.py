@@ -13,6 +13,7 @@ class StudioArtworkCard(BaseModel):
     listing_type: str
     status: str
     primary_image_url: str | None
+    primary_preview_url: str | None
     created_at: datetime
 
 

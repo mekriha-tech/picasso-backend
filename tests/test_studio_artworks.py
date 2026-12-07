@@ -25,10 +25,12 @@ from tests.test_artist_identity import api, auth, h, mk_artist, storage  # noqa:
 
 BASE = "/api/v1/studio/artworks"
 OVERVIEW = "/api/v1/studio/overview"
-CARD_KEYS = {"id", "title", "slug", "listing_type", "status", "primary_image_url", "created_at"}
+CARD_KEYS = {"id", "title", "slug", "listing_type", "status", "primary_image_url",
+             "primary_preview_url", "created_at"}
 DETAIL_KEYS = {
     "id", "slug", "title", "description", "year", "medium", "dimensions", "width_cm",
     "height_cm", "category", "listing_type", "price", "status", "sold", "primary_image_url",
+    "primary_preview_url",
     "created_at", "updated_at",
 }
 LOCKED = "Sold or reserved artworks can't change title, price or listing type."

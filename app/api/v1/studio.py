@@ -100,7 +100,7 @@ async def create_my_artwork(
         )
     except _ERRORS as exc:
         raise _http_error(exc)
-    return studio.detail_view(artwork)
+    return await studio.detail_view(db, artwork)
 
 
 @router.get("/studio/artworks/{artwork_id}", response_model=StudioArtworkOut)
@@ -113,7 +113,7 @@ async def get_my_artwork(
         artwork = await studio.get_own_artwork(db, artist.profile.id, artwork_id)
     except _ERRORS as exc:
         raise _http_error(exc)
-    return studio.detail_view(artwork)
+    return await studio.detail_view(db, artwork)
 
 
 @router.patch("/studio/artworks/{artwork_id}", response_model=StudioArtworkOut)
@@ -129,7 +129,7 @@ async def update_my_artwork(
         )
     except _ERRORS as exc:
         raise _http_error(exc)
-    return studio.detail_view(artwork)
+    return await studio.detail_view(db, artwork)
 
 
 @router.delete("/studio/artworks/{artwork_id}", status_code=204)
@@ -155,7 +155,7 @@ async def publish_my_artwork(
         artwork = await studio.publish_own_artwork(db, artist.profile.id, artwork_id)
     except _ERRORS as exc:
         raise _http_error(exc)
-    return studio.detail_view(artwork)
+    return await studio.detail_view(db, artwork)
 
 
 @router.post("/studio/artworks/{artwork_id}/unlist", response_model=StudioArtworkOut)
@@ -168,7 +168,7 @@ async def unlist_my_artwork(
         artwork = await studio.unlist_own_artwork(db, artist.profile.id, artwork_id)
     except _ERRORS as exc:
         raise _http_error(exc)
-    return studio.detail_view(artwork)
+    return await studio.detail_view(db, artwork)
 
 
 @router.get("/studio/artworks/{artwork_id}/images", response_model=list[ArtworkImageOut])

@@ -43,7 +43,7 @@ class InvalidCursorError(Exception):
     pass
 
 
-def card_view(artwork: Artwork) -> dict:
+def card_view(artwork: Artwork, preview_url: str | None) -> dict:
     return {
         "id": artwork.id,
         "title": artwork.title,
@@ -51,6 +51,7 @@ def card_view(artwork: Artwork) -> dict:
         "listing_type": artwork.listing_type.value,
         "status": artwork.status.value,
         "primary_image_url": artwork.primary_image_url,
+        "primary_preview_url": preview_url,
         "created_at": artwork.created_at,
     }
 
@@ -59,9 +60,10 @@ def _money(value) -> str | None:
     return None if value is None else str(value)
 
 
-def detail_view(artwork: Artwork) -> dict:
+async def detail_view(db: AsyncSession, artwork: Artwork) -> dict:
+    previews = await artworks_service.primary_preview_urls(db, [artwork.id])
     return {
-        **card_view(artwork),
+        **card_view(artwork, previews.get(artwork.id)),
         "description": artwork.description,
         "year": artwork.year,
         "medium": artwork.medium,
@@ -121,7 +123,8 @@ async def list_own_artworks(
     if len(rows) > limit:
         rows = rows[:limit]
         next_cursor = encode_cursor(rows[-1].created_at, rows[-1].id)
-    return [card_view(a) for a in rows], next_cursor
+    previews = await artworks_service.primary_preview_urls(db, [a.id for a in rows])
+    return [card_view(a, previews.get(a.id)) for a in rows], next_cursor
 
 
 async def overview(db: AsyncSession, owner_id: uuid.UUID) -> dict:

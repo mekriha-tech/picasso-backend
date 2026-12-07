@@ -555,7 +555,7 @@ The design's artwork card needs exactly these fields, so return them from every 
 {
   "id": "…", "slug": "abstract-painting", "title": "Abstract Painting",
   "artist": { "slug": "elena-d-frost", "display_name": "Elena D' Frost" },
-  "primary_image_url": "…", "medium": "Acrylic Painting", "dimensions": "36 x 34 inches",
+  "primary_image_url": "…", "primary_preview_url": "…", "medium": "Acrylic Painting", "dimensions": "36 x 34 inches",
   "year": 2025, "listing_type": "auction", "status": "published",
   "badge": "Live Auction",
   "price": null, "sold": false, "sold_price": null,
@@ -565,6 +565,8 @@ The design's artwork card needs exactly these fields, so return them from every 
   "in_wishlist": true
 }
 ```
+
+`primary_preview_url` is the primary image's 800px preview, or `null` when none exists (external-URL images). `primary_image_url` stays the full-size URL. Every artwork card or list response carries both (issue #28), including the Studio and admin lists.
 
 `badge` is derived server-side so the label/colour mapping lives in one place: `auction → "Live Auction"` (red `#C60000`), `sale → "For Sale"` (blue `#1E377B`), `display + sold → "Sold"` (`#444`), `display → "On Display"` (`#6A6A6A`).
 

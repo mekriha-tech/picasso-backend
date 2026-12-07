@@ -41,6 +41,40 @@ async def list_artworks(
     return [(artwork, display_name) for artwork, display_name in result.all()]
 
 
+async def primary_preview_urls(
+    db: AsyncSession, artwork_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, str | None]:
+    """`primary_preview_url` for a whole page of artworks in one query. An id with no primary
+    image row is absent; a primary image without a preview (external URL) maps to None."""
+    if not artwork_ids:
+        return {}
+    result = await db.execute(
+        select(ArtworkImage.artwork_id, ArtworkImage.preview_url).where(
+            ArtworkImage.artwork_id.in_(artwork_ids), ArtworkImage.is_primary.is_(True)
+        )
+    )
+    return dict(result.all())
+
+
+async def admin_views(db: AsyncSession, artworks: list[Artwork]) -> list[dict]:
+    """The admin JSON shape (ArtworkOut)."""
+    previews = await primary_preview_urls(db, [a.id for a in artworks])
+    return [
+        {
+            "id": a.id,
+            "artist_id": a.artist_id,
+            "title": a.title,
+            "slug": a.slug,
+            "listing_type": a.listing_type,
+            "status": a.status,
+            "primary_image_url": a.primary_image_url,
+            "primary_preview_url": previews.get(a.id),
+            "created_at": a.created_at,
+        }
+        for a in artworks
+    ]
+
+
 async def get_artwork_by_id(db: AsyncSession, artwork_id: uuid.UUID) -> Artwork | None:
     result = await db.execute(select(Artwork).where(Artwork.id == artwork_id, Artwork.deleted_at.is_(None))
     )

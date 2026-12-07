@@ -55,10 +55,11 @@ async def _exhibition_artworks(
         query = query.where(Artwork.id.in_(list(only_ids)))
     items = []
     for artwork, artist_slug, artist_name, wall_position, image in (await db.execute(query)).all():
-        card = artwork_card_dict(artwork, artist_slug, artist_name)
+        preview = image.preview_url if image is not None else None
+        card = artwork_card_dict(artwork, artist_slug, artist_name, preview)
         texture = None
         if image is not None:
-            texture = image.preview_url or image.url
+            texture = preview or image.url
         card.update(
             {
                 "wall_position": wall_position,

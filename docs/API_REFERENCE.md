@@ -369,7 +369,7 @@ Card (`StudioArtworkCard`):
 
 ```json
 {"id": "uuid", "title": "Blue Hour", "slug": "blue-hour", "listing_type": "sale",
- "status": "draft", "primary_image_url": null, "created_at": "2026-11-30T10:00:00Z"}
+ "status": "draft", "primary_image_url": null, "primary_preview_url": null, "created_at": "2026-11-30T10:00:00Z"}
 ```
 
 Full artwork (`StudioArtworkOut`; money and centimetres are strings or null):
@@ -378,9 +378,12 @@ Full artwork (`StudioArtworkOut`; money and centimetres are strings or null):
 {"id": "uuid", "slug": "blue-hour", "title": "Blue Hour", "description": null, "year": 2024,
  "medium": "Oil on canvas", "dimensions": "60 x 90 cm", "width_cm": "60.00",
  "height_cm": "90.00", "category": "Landscape", "listing_type": "sale", "price": "16000.00",
- "status": "draft", "sold": false, "primary_image_url": null,
+ "status": "draft", "sold": false, "primary_image_url": null, "primary_preview_url": null,
  "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}
 ```
+
+`primary_preview_url` (on the card, and so on the full artwork too) is the primary image's 800px
+preview; see "Artwork card shape" under Public catalogue.
 
 #### Overview and list
 
@@ -608,7 +611,8 @@ Body: `{"reason": "string"}`. Rejects a `submitted` or `under_review` applicatio
 
 `status` is optional; when given it must be one of `draft`, `published`, `reserved`, `sold`,
 `unlisted`, `removed` — same 422-on-invalid-value behaviour as the applications endpoint above.
-- `200` → `list[ArtworkOut]`
+- `200` → `list[ArtworkOut]` (`id`, `artist_id`, `title`, `slug`, `listing_type`, `status`,
+  `primary_image_url`, `primary_preview_url`, `created_at`)
 
 #### `PATCH /api/v1/admin/artworks/{id}`
 
@@ -854,13 +858,20 @@ All params optional.
 {
   "id": "uuid", "slug": "sunset", "title": "Sunset",
   "artist": { "slug": "elena-frost", "display_name": "Elena Frost" },
-  "primary_image_url": "https://...", "medium": "Oil", "dimensions": null,
+  "primary_image_url": "https://...", "primary_preview_url": "https://...",
+  "medium": "Oil", "dimensions": null,
   "year": 2024, "listing_type": "display", "status": "published",
   "badge": "On Display",
   "price": null, "sold": false, "sold_price": null,
   "auction": null, "in_wishlist": false
 }
 ```
+`primary_preview_url` is the primary image's preview (WebP, long edge at most 800px): use it for
+grids and thumbnails. `primary_image_url` is unchanged (full size, at most 2400px). The preview is
+`null` when there is none (external-URL images such as seeded rows, or no image at all); the
+server does not substitute the full URL, so render
+`primary_preview_url ?? primary_image_url`.
+
 `price`/`sold_price` are **strings**, not JSON numbers, to avoid float precision loss — parse them
 client-side if you need to do math. `auction` is always `null` (no auctions table yet) and
 `in_wishlist` is always `false` (no wishlist yet, and these are unauthenticated endpoints anyway)
@@ -870,8 +881,8 @@ omitted, so the frontend can build its card component once against the final sha
 #### `GET /api/v1/artworks/{slug}`
 
 Card shape plus `description`, `width_cm`, `height_cm` (also strings), `category`, `view_count`,
-and the full `images` array (`url`, `alt_text`, `sort_order`, `is_primary`) instead of just
-`primary_image_url`.
+and the full `images` array (`url`, `alt_text`, `sort_order`, `is_primary`). Items in `images`
+carry no preview URL; only the card-level `primary_preview_url` does.
 - `200` → detail shape above
 - `401` → `{"detail": "Log in to see more of the gallery."}` when the caller is logged out and the
   work is outside the teaser set (see above)
@@ -960,7 +971,8 @@ One published gallery. The card fields above plus `description`, `starts_on` and
     "artworks": [
       { "id": "uuid", "slug": "monsoon-over-marina", "title": "Monsoon Over Marina",
         "artist": { "slug": "meera-iyer", "display_name": "Meera Iyer" },
-        "primary_image_url": "https://...", "medium": "Oil on canvas",
+        "primary_image_url": "https://...", "primary_preview_url": "https://...",
+        "medium": "Oil on canvas",
         "dimensions": "36 x 24 inches", "year": 2023, "listing_type": "sale",
         "status": "published", "badge": "For Sale", "price": "185000.00", "sold": false,
         "sold_price": null, "auction": null, "in_wishlist": false,
