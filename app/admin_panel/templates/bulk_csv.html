@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}CSV import: {{ artist_name }}{% endblock %}
+{% block body %}
+  {% include "bulk_nav.html" %}
+  <h1>Import details for {{ artist_name }}</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+  {% if applied %}
+    <p class="notice">Updated {{ updated }} draft{{ "" if updated == 1 else "s" }}. <a href="{{ base }}/review">Review the drafts</a></p>
+    {% for row in applied.rows if row.problems %}
+      <p class="error">Line {{ row.line }} ({{ row.filename }}) was not applied: {{ row.problems|join(" ") }}</p>
+    {% endfor %}
+  {% endif %}
+
+  {% if plan %}
+    <h2>Preview (nothing has been written yet)</h2>
+    <table>
+      <tr><th>Line</th><th>File</th><th>Draft</th><th>Changes</th><th>Problems</th></tr>
+      {% for row in plan.rows %}
+        <tr>
+          <td>{{ row.line }}</td>
+          <td>{{ row.filename }}</td>
+          <td>{{ row.title }}</td>
+          <td>
+            {% for name, old, new in row.changes %}<div>{{ name }}: {{ old or "(empty)" }} &rarr; {{ new or "(empty)" }}</div>
+            {% else %}{% if not row.problems %}No changes{% endif %}{% endfor %}
+          </td>
+          <td class="error">{% for p in row.problems %}<div>{{ p }}</div>{% endfor %}</td>
+        </tr>
+      {% endfor %}
+    </table>
+    {% if applicable %}
+      <form method="post" enctype="multipart/form-data" action="{{ base }}/csv/apply">
+        {{ csrf_field(request) }}
+        <input type="hidden" name="csv_data" value="{{ csv_data }}">
+        <input type="hidden" name="digest" value="{{ plan.digest }}">
+        <p><button type="submit">Apply {{ applicable }} row{{ "" if applicable == 1 else "s" }}</button> (rows with problems are skipped)</p>
+      </form>
+    {% else %}
+      <p>There is nothing to apply.</p>
+    {% endif %}
+  {% endif %}
+
+  <h2>Upload a CSV</h2>
+  <p>Columns: <code>{{ columns|join(",") }}</code>. Only <code>filename</code> is required; it must be the name of
+    the uploaded photo, including the extension. A blank cell keeps the current value (setting listing_type to
+    display also clears the price). Save as CSV UTF-8. Only drafts are updated and nothing is published.</p>
+  <form method="post" enctype="multipart/form-data" action="{{ base }}/csv/preview">
+    {{ csrf_field(request) }}
+    <input type="file" name="file" accept=".csv,text/csv" required>
+    <button type="submit">Preview</button>
+  </form>
+{% endblock %}

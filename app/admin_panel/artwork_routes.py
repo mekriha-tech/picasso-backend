@@ -58,25 +58,6 @@ def _edit_url(artwork_id: uuid.UUID) -> str:
     return f"/admin/artworks/{artwork_id}/edit"
 
 
-def _values_from_artwork(artwork) -> dict:
-    def s(v):
-        return "" if v is None else str(v)
-
-    return {
-        "artist_id": str(artwork.artist_id),
-        "title": s(artwork.title),
-        "year": s(artwork.year),
-        "medium": s(artwork.medium),
-        "dimensions": s(artwork.dimensions),
-        "width_cm": s(artwork.width_cm),
-        "height_cm": s(artwork.height_cm),
-        "category": s(artwork.category),
-        "listing_type": artwork.listing_type.value,
-        "price": s(artwork.price),
-        "description": s(artwork.description),
-    }
-
-
 async def _render_form(
     request: Request,
     db: AsyncSession,
@@ -192,7 +173,7 @@ async def artwork_edit_form(
     if artwork is None:
         return _redirect("/admin/artworks", error="Artwork not found.")
     return await _render_form(
-        request, db, storage, artwork=artwork, values=_values_from_artwork(artwork),
+        request, db, storage, artwork=artwork, values=artwork_admin.form_values(artwork),
         error=error, notice=notice,
     )
 

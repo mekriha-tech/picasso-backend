@@ -365,4 +365,4 @@ def test_migration_is_single_head():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
     heads = ScriptDirectory.from_config(Config("alembic.ini")).get_heads()
-    assert heads == ["b8e2f4a6c1d3"]
+    assert heads == ["c9f4a2e7b1d5"]
