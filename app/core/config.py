@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
 
+    # OAuth web client ID for "Sign in with Google" (not a secret; no client secret is used).
+    # Unset: POST /auth/google answers 503 and everything else works.
+    GOOGLE_CLIENT_ID: str | None = None
+
     # Artwork image storage. Everything here is optional: the app boots with none of it set and
     # the image upload endpoints answer 503. STORAGE_BACKEND picks the provider for NEW uploads;
     # unset means "whichever provider is fully configured". A typo fails at startup on purpose.

@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import uuid
 
 # What the API expects to receive when someone registers
@@ -35,6 +35,11 @@ class EmailCheckResponse(BaseModel):
 class LoginRequest(BaseModel):
     email: str
     password: str
+
+
+class GoogleLoginRequest(BaseModel):
+    # Google ID tokens are around 1-2 KB; the cap only stops absurd bodies.
+    id_token: str = Field(min_length=1, max_length=8192)
 
 
 class MeResponse(BaseModel):
