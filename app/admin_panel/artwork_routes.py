@@ -192,6 +192,8 @@ async def artwork_update(
     values = await _form_values(request)
     try:
         await artwork_admin.update_artwork(db, artwork, values)
+    except artworks_service.ArtworkGoneError:
+        return _redirect("/admin/artworks", error="Artwork not found.")
     except artwork_admin.ArtworkValidationError as exc:  # validation runs before any change
         return await _render_form(
             request, db, storage, artwork=artwork, values=values, errors=exc.errors,
@@ -248,6 +250,8 @@ async def update_artwork_status_form(
     if artwork is not None:
         try:
             await artworks_service.set_artwork_status(db, artwork, new_status)
+        except artworks_service.ArtworkGoneError:
+            return _redirect("/admin/artworks", error="Artwork not found.")
         except (
             artworks_service.InvalidArtworkStatusError,
             artworks_service.ArtworkNotPublishableError,

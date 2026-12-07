@@ -251,6 +251,8 @@ async def seed(db, env: dict[str, str]) -> dict[str, int]:
         artwork.category = row.category
         artwork.listing_type = ListingType(row.listing_type)
         artwork.status = ArtworkStatus(row.status)
+        if row.status != "draft" and artwork.published_at is None:
+            artwork.published_at = now  # records "ever published", which fixes the slug
         artwork.price = row.price
         artwork.sold = row.status == "sold"
         artwork.sold_price = row.sold_price
