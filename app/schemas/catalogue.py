@@ -20,6 +20,7 @@ class ArtworkCardOut(BaseModel):
     title: str
     artist: ArtistEmbed
     primary_image_url: str | None
+    primary_preview_url: str | None
     medium: str | None
     dimensions: str | None
     year: int | None

@@ -104,7 +104,7 @@ async def list_artworks_route(
     db: AsyncSession = Depends(get_db),
 ):
     rows = await artworks_service.list_artworks(db, status=status)
-    return [artwork for artwork, _artist_display_name in rows]
+    return await artworks_service.admin_views(db, [artwork for artwork, _name in rows])
 
 
 @router.patch("/admin/artworks/{artwork_id}", response_model=ArtworkOut)
@@ -125,4 +125,4 @@ async def update_artwork_status_route(
         raise HTTPException(status_code=422, detail=str(exc))
     except artworks_service.ArtworkNotPublishableError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    return artwork
+    return (await artworks_service.admin_views(db, [artwork]))[0]

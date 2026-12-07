@@ -8,6 +8,7 @@ from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
 from app.models.user import User
+from app.services.artworks import primary_preview_urls
 from app.services.badges import compute_badge
 from app.services.pagination import encode_cursor, decode_cursor
 from app.services.teaser import TEASER_LIMIT
@@ -32,13 +33,16 @@ class InvalidCursorError(Exception):
     pass
 
 
-def artwork_card_dict(artwork: Artwork, artist_slug: str, artist_display_name: str) -> dict:
+def artwork_card_dict(
+    artwork: Artwork, artist_slug: str, artist_display_name: str, preview_url: str | None
+) -> dict:
     return {
         "id": str(artwork.id),
         "slug": artwork.slug,
         "title": artwork.title,
         "artist": {"slug": artist_slug, "display_name": artist_display_name},
         "primary_image_url": artwork.primary_image_url,
+        "primary_preview_url": preview_url,
         "medium": artwork.medium,
         "dimensions": artwork.dimensions,
         "year": artwork.year,
@@ -51,6 +55,12 @@ def artwork_card_dict(artwork: Artwork, artist_slug: str, artist_display_name: s
         "auction": None,
         "in_wishlist": False,
     }
+
+
+async def _artwork_cards(db: AsyncSession, rows) -> list[dict]:
+    """Cards for (artwork, artist slug, artist name) rows, with one preview lookup for all."""
+    previews = await primary_preview_urls(db, [artwork.id for artwork, _, _ in rows])
+    return [artwork_card_dict(a, s, n, previews.get(a.id)) for a, s, n in rows]
 
 
 async def list_public_artworks(
@@ -126,7 +136,7 @@ async def list_public_artworks(
 
     has_more = len(rows) > limit
     rows = rows[:limit]
-    items = [artwork_card_dict(artwork, slug, name) for artwork, slug, name in rows]
+    items = await _artwork_cards(db, rows)
 
     next_cursor = None
     if has_more and rows:
@@ -181,7 +191,8 @@ async def get_artwork_by_slug(
         .all()
     )
 
-    card = artwork_card_dict(artwork, artist_slug, artist_display_name)
+    primary_preview = next((img.preview_url for img in images if img.is_primary), None)
+    card = artwork_card_dict(artwork, artist_slug, artist_display_name, primary_preview)
     card.update(
         {
             "description": artwork.description,
@@ -204,7 +215,7 @@ async def get_artwork_by_slug(
 
 
 async def get_featured_artworks(db: AsyncSession) -> dict:
-    result: dict[str, list[dict]] = {}
+    rows_by_type = {}
     for lt in (ListingType.sale, ListingType.auction, ListingType.display):
         query = (
             select(Artwork, ArtistProfile.slug, ArtistProfile.display_name)
@@ -214,9 +225,9 @@ async def get_featured_artworks(db: AsyncSession) -> dict:
             .order_by(*_NEWEST_FIRST)
             .limit(3)
         )
-        rows = (await db.execute(query)).all()
-        result[lt.value] = [artwork_card_dict(a, s, n) for a, s, n in rows]
-    return result
+        rows_by_type[lt.value] = (await db.execute(query)).all()
+    cards = iter(await _artwork_cards(db, [r for rows in rows_by_type.values() for r in rows]))
+    return {lt: [next(cards) for _ in rows] for lt, rows in rows_by_type.items()}
 
 
 def _artist_card_dict(artist: ArtistProfile, avatar_url: str | None) -> dict:
@@ -303,7 +314,7 @@ async def get_artist_by_slug(
     if only_ids is not None:
         works_query = works_query.where(Artwork.id.in_(list(only_ids)))
     rows = (await db.execute(works_query)).all()
-    works = [artwork_card_dict(a, s, n) for a, s, n in rows]
+    works = await _artwork_cards(db, rows)
 
     card = _artist_card_dict(artist, avatar_url)
     card.update(
