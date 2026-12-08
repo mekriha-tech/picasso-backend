@@ -16,7 +16,7 @@ from pathlib import Path
 # local .env can't change the output and make the drift test flaky.
 os.environ.setdefault("SECRET_KEY", "openapi-export")
 os.environ.setdefault("DATABASE_URL", "postgresql://user:pass@localhost/db")
-os.environ["PROJECT_NAME"] = "Picasso API"
+os.environ["PROJECT_NAME"] = "Canvico API"
 os.environ["API_V1_PREFIX"] = "/api/v1"
 
 ROOT = Path(__file__).resolve().parent.parent

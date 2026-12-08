@@ -10,7 +10,7 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
-    PROJECT_NAME: str = "Picasso API"
+    PROJECT_NAME: str = "Canvico API"
     ENVIRONMENT: str = "development"
     API_V1_PREFIX: str = "/api/v1"
 
