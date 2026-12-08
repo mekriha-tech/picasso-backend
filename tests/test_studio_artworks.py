@@ -36,7 +36,7 @@ LOCKED = (
     "This artwork has been approved, so only its description can be changed. "
     "Contact us to change anything else."
 )
-SET_PRICE = "Picasso sets the price. Leave it empty."
+SET_PRICE = "Canvico sets the price. Leave it empty."
 REMOVED = "This artwork has been removed and can't be changed."
 
 

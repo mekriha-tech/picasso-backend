@@ -40,8 +40,8 @@ EDITABLE_FIELDS = (
 )
 DECIMAL_FIELDS = ("width_cm", "height_cm")
 
-PRICE_SET_BY_ADMIN = "Picasso sets the price. Leave it empty."
-LISTING_SET_BY_ADMIN = 'Picasso decides whether a work is for sale. Choose "On display".'
+PRICE_SET_BY_ADMIN = "Canvico sets the price. Leave it empty."
+LISTING_SET_BY_ADMIN = 'Canvico decides whether a work is for sale. Choose "On display".'
 APPROVED_EDIT = (
     "This artwork has been approved, so only its description can be changed. "
     "Contact us to change anything else."

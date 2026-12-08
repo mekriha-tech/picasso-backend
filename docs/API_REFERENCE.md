@@ -1,4 +1,4 @@
-# Picasso Backend — API Reference (for frontend integration)
+# Canvico Backend — API Reference (for frontend integration)
 
 **Last verified against:** `main` @ PR #14 (2026-09-06) — cross-checked against the live
 deployment via a full smoke test (register → login → apply → submit → admin approve/reject →
@@ -456,8 +456,8 @@ Body of create and PATCH, all optional except `title` on create:
 **`listing_type` and `price` are set by an admin.** Omit them. For compatibility, `null` or blank,
 `listing_type: "display"`, and the artwork's current value are accepted and **change nothing** (so
 `display` sent for a work that is for sale leaves it for sale with its price). Anything else is
-`422`: `{"detail": {"price": ["Picasso sets the price. Leave it empty."], "listing_type":
-["Picasso decides whether a work is for sale. Choose \"On display\"."]}}`.
+`422`: `{"detail": {"price": ["Canvico sets the price. Leave it empty."], "listing_type":
+["Canvico decides whether a work is for sale. Choose \"On display\"."]}}`.
 
 - `POST /api/v1/studio/artworks` -> `201` full artwork, always `status: "draft"`,
   `listing_type: "display"`, `price: null`.

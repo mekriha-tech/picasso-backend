@@ -168,7 +168,7 @@ async def seed(db, env: dict[str, str]) -> dict[str, int]:
 
     _, created = await _upsert_user(
         db, email=env["SEED_ADMIN_EMAIL"], password=env["SEED_ADMIN_PASSWORD"],
-        full_name="Picasso Admin", location="Mumbai, India", is_admin=True,
+        full_name="Canvico Admin", location="Mumbai, India", is_admin=True,
     )
     tally(created)
     _, created = await _upsert_user(
