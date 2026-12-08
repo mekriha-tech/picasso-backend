@@ -63,6 +63,12 @@ class Artwork(Base):
     sold: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     sold_price: Mapped[float | None] = mapped_column(Numeric(12, 2))
     sold_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The listing a sale replaced (rule 20), so that undoing a mistaken sale can put it back.
+    # Never in API responses.
+    listing_type_before_sale: Mapped[ListingType | None] = mapped_column(
+        SQLEnum(ListingType, name="listing_type")
+    )
+    price_before_sale: Mapped[float | None] = mapped_column(Numeric(12, 2))
     primary_image_url: Mapped[str | None] = mapped_column(Text)
     # Name of the uploaded photo for bulk-added drafts, used only to match CSV rows to drafts.
     # Admin-only: never a storage key, never in public responses.

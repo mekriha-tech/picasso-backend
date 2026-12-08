@@ -75,6 +75,8 @@ async def _render_form(
     if artwork is None or artwork.listing_type != ListingType.auction:
         # Auction listings need an auction row (PRD rule 8); auctions are not built yet.
         listing_types = [t for t in LISTING_TYPES if t != ListingType.auction.value]
+    if artwork is not None and (artwork.sold or artwork.status == ArtworkStatus.sold):
+        listing_types = [ListingType.display.value]  # rule 20
     return templates.TemplateResponse(
         request,
         "artwork_form.html",
@@ -233,6 +235,8 @@ async def artwork_delete(
         return _redirect("/admin/artworks", error="Artwork not found.")
     try:
         await artwork_admin.delete_artwork(db, artwork)
+    except artworks_service.ArtworkGoneError:
+        return _redirect("/admin/artworks", error="Artwork not found.")
     except artwork_admin.ArtworkNotDeletableError as exc:
         return _redirect(f"/admin/artworks/{artwork_id}/delete", error=str(exc))
     return _redirect("/admin/artworks", notice=f"Deleted {artwork.title}.")
@@ -242,6 +246,7 @@ async def artwork_delete(
 async def update_artwork_status_form(
     artwork_id: uuid.UUID,
     new_status: str = Form(...),
+    sold_price: str = Form(""),
     next: str | None = None,
     admin: User = Depends(get_session_admin_user),
     db: AsyncSession = Depends(get_db),
@@ -250,12 +255,18 @@ async def update_artwork_status_form(
     artwork = await artworks_service.get_artwork_by_id(db, artwork_id)
     if artwork is not None:
         try:
-            await artworks_service.set_artwork_status(db, artwork, new_status)
+            price = None
+            if new_status == ArtworkStatus.sold.value:
+                price = artwork_admin.parse_sale_price(sold_price)
+            await artworks_service.set_artwork_status(
+                db, artwork, new_status, sold_price=price, actor=admin
+            )
         except artworks_service.ArtworkGoneError:
             return _redirect("/admin/artworks", error="Artwork not found.")
         except (
             artworks_service.InvalidArtworkStatusError,
             artworks_service.ArtworkNotPublishableError,
+            artwork_admin.ArtworkValidationError,
         ) as exc:
             return _redirect(back, error=str(exc))
         if next == "edit":

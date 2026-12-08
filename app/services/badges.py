@@ -1,11 +1,10 @@
 def compute_badge(listing_type: str, status: str, sold: bool) -> str:
-    """PRD §5's badge mapping. listing_type takes priority over sold - by PRD rule 20, a sold
-    artwork always flips to listing_type='display' anyway, so a "sale"+sold combination
-    shouldn't occur in practice, but this function is deterministic either way."""
+    """PRD §5's badge mapping. A sale outranks the listing type: rule 20 puts a sold work on
+    display, and should a row ever disagree, it must still not read as buyable."""
+    if sold or status == "sold":
+        return "Sold"
     if listing_type == "auction":
         return "Live Auction"
     if listing_type == "sale":
         return "For Sale"
-    if sold:
-        return "Sold"
     return "On Display"

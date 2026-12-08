@@ -155,6 +155,7 @@ async def seed(db, env: dict[str, str]) -> dict[str, int]:
     from app.models.artwork_image import ArtworkImage
     from app.models.exhibition import Exhibition, ExhibitionArtwork
     from app.models.testimonial import Testimonial
+    from app.services.artworks import apply_status, clear_sale
     from app.services.slugs import slugify
     import seed_dev_data as data
 
@@ -250,13 +251,13 @@ async def seed(db, env: dict[str, str]) -> dict[str, int]:
         artwork.height_cm = row.height_cm
         artwork.category = row.category
         artwork.listing_type = ListingType(row.listing_type)
-        artwork.status = ArtworkStatus(row.status)
+        artwork.status = artwork.status or ArtworkStatus.draft
         if row.status != "draft" and artwork.published_at is None:
             artwork.published_at = now  # records "ever published", which fixes the slug
         artwork.price = row.price
-        artwork.sold = row.status == "sold"
-        artwork.sold_price = row.sold_price
-        artwork.sold_at = (now - timedelta(days=5)) if row.status == "sold" else None
+        clear_sale(artwork)  # the seed data is the whole truth on a re-run
+        apply_status(artwork, ArtworkStatus(row.status), sold_price=row.sold_price,
+                     sold_at=now - timedelta(days=5))
         artwork.primary_image_url = row.image_urls[0]
         await db.flush()
         await db.execute(delete(ArtworkImage).where(ArtworkImage.artwork_id == artwork.id))

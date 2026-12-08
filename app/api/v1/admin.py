@@ -118,7 +118,9 @@ async def update_artwork_status_route(
     if artwork is None:
         raise HTTPException(status_code=404, detail="Artwork not found")
     try:
-        artwork = await artworks_service.set_artwork_status(db, artwork, payload.status)
+        artwork = await artworks_service.set_artwork_status(
+            db, artwork, payload.status, actor=current_admin
+        )
     except artworks_service.ArtworkGoneError:
         raise HTTPException(status_code=404, detail="Artwork not found")
     except artworks_service.InvalidArtworkStatusError as exc:

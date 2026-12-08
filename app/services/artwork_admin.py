@@ -12,7 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
-from app.services.artworks import PUBLIC_ARTWORK_STATUSES, has_been_published, lock_current
+from app.services.artworks import (
+    PUBLIC_ARTWORK_STATUSES,
+    apply_status,
+    has_been_published,
+    lock_current,
+)
 from app.services.slugs import generate_unique_slug, slugify
 
 MAX_PRICE = Decimal("9999999999.99")
@@ -55,6 +60,15 @@ def _decimal(raw: dict, name: str, errors: dict, label: str, max_value: Decimal)
         errors[name] = f"{label} can have at most 2 decimal places."
         return None
     return number.quantize(Decimal("0.01"))
+
+
+def parse_sale_price(value: str) -> Decimal | None:
+    """The optional "actual sale price" an admin types when marking a work sold."""
+    errors: dict[str, str] = {}
+    price = _decimal({"sold_price": value}, "sold_price", errors, "Sale price", MAX_PRICE)
+    if errors:
+        raise ArtworkValidationError(errors)
+    return price
 
 
 def form_values(artwork: Artwork) -> dict[str, str]:
@@ -249,6 +263,7 @@ async def delete_artwork(db: AsyncSession, artwork: Artwork) -> None:
     """Soft delete (PRD 4.7). Sold and reserved artworks are part of order history, so they
     stay. Images are kept in storage so the artwork can be restored. When auctions exist, an
     artwork whose auction has bids must be refused here too (rule 9)."""
+    await lock_current(db, artwork)  # a sale recorded meanwhile must be seen
     if artwork.sold or artwork.status == ArtworkStatus.sold:
         raise ArtworkNotDeletableError("Sold artworks can't be deleted.")
     if artwork.status == ArtworkStatus.reserved:
@@ -256,7 +271,7 @@ async def delete_artwork(db: AsyncSession, artwork: Artwork) -> None:
             "Reserved artworks can't be deleted until the reservation is released."
         )
     artwork.deleted_at = datetime.now(timezone.utc)
-    artwork.status = ArtworkStatus.removed
+    apply_status(artwork, ArtworkStatus.removed)
     await db.commit()
 
 
