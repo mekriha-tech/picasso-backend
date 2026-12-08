@@ -33,6 +33,7 @@ _ERRORS = (
     images_service.ArtworkNotFoundError,
     images_service.ImageNotFoundError,
     images_service.ArtworkRemovedError,
+    images_service.ArtworkLockedError,
     images_service.ImageLimitReachedError,
     images_service.LastImageError,
     images_service.InvalidOrderError,
@@ -42,7 +43,6 @@ _ERRORS = (
     StorageError,
     studio.ArtworkConflictError,
     artwork_admin.ArtworkValidationError,
-    artwork_admin.ArtworkNotDeletableError,
     artworks_service.ArtworkNotPublishableError,
 )
 
@@ -54,8 +54,8 @@ def _http_error(exc: Exception) -> HTTPException:
         exc,
         (
             images_service.ArtworkRemovedError,
+            images_service.ArtworkLockedError,
             studio.ArtworkConflictError,
-            artwork_admin.ArtworkNotDeletableError,
             artworks_service.ArtworkNotPublishableError,
         ),
     ):
@@ -143,6 +143,34 @@ async def delete_my_artwork(
     except _ERRORS as exc:
         raise _http_error(exc)
     return Response(status_code=204)
+
+
+@router.post("/studio/artworks/{artwork_id}/submit", response_model=StudioArtworkOut)
+async def submit_my_artwork(
+    artwork_id: uuid.UUID,
+    artist: ApprovedArtist = Depends(require_approved_artist),
+    db: AsyncSession = Depends(get_db),
+):
+    """Send a draft to the admin review queue."""
+    try:
+        artwork = await studio.submit_own_artwork(db, artist.profile.id, artwork_id)
+    except _ERRORS as exc:
+        raise _http_error(exc)
+    return await studio.detail_view(db, artwork)
+
+
+@router.post("/studio/artworks/{artwork_id}/withdraw", response_model=StudioArtworkOut)
+async def withdraw_my_artwork(
+    artwork_id: uuid.UUID,
+    artist: ApprovedArtist = Depends(require_approved_artist),
+    db: AsyncSession = Depends(get_db),
+):
+    """Take a work back out of the review queue, as a draft."""
+    try:
+        artwork = await studio.withdraw_own_artwork(db, artist.profile.id, artwork_id)
+    except _ERRORS as exc:
+        raise _http_error(exc)
+    return await studio.detail_view(db, artwork)
 
 
 @router.post("/studio/artworks/{artwork_id}/publish", response_model=StudioArtworkOut)

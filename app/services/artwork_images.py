@@ -9,7 +9,8 @@ PRD rule 10: an artwork that is published, reserved or sold must keep at least o
 
 Admin callers act on any artwork. Artist (Studio) callers pass `owner_id` (their artist profile
 id): ownership is part of the locked query, so another artist's artwork is simply "not found",
-and an artwork moderated to `removed` is read-only for them.
+and an artwork moderated to `removed` is read-only for them. Their photos are also frozen while
+the work is in review, and for good once it has been approved (issue #59).
 """
 import asyncio
 import logging
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.artwork import Artwork, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
 from app.services import image_processing
-from app.services.artworks import PUBLIC_ARTWORK_STATUSES
+from app.services.artworks import PUBLIC_ARTWORK_STATUSES, has_been_published
 from app.services.storage import (
     ImageStorage,
     StorageNotConfiguredError,
@@ -39,6 +40,12 @@ MAX_ALT_TEXT_LENGTH = 300
 ARTWORK_NOT_FOUND = "Artwork not found"
 IMAGE_NOT_FOUND = "Image not found"
 ARTWORK_REMOVED = "This artwork has been removed and can't be changed."
+PENDING_LOCKED = (
+    "This artwork is waiting for review, so it can't be changed. Withdraw it first to make changes."
+)
+APPROVED_PHOTOS = (
+    "This artwork has been approved, so its photos can't be changed. Contact us to change them."
+)
 
 
 class ArtworkNotFoundError(Exception):
@@ -51,6 +58,10 @@ class ImageNotFoundError(Exception):
 
 class ArtworkRemovedError(Exception):
     pass
+
+
+class ArtworkLockedError(Exception):
+    """In review or approved: the artist can't change this."""
 
 
 class ImageLimitReachedError(Exception):
@@ -80,6 +91,24 @@ async def lock_artwork(
     if owner_id is not None and artwork.status == ArtworkStatus.removed:
         await db.rollback()
         raise ArtworkRemovedError(ARTWORK_REMOVED)
+    return artwork
+
+
+async def _lock_for_photos(
+    db: AsyncSession, artwork_id: uuid.UUID, owner_id: uuid.UUID | None
+) -> Artwork:
+    """Locks the artwork for a photo change. The review state is read under that lock, so a
+    concurrent submit or approval cannot be overtaken."""
+    artwork = await lock_artwork(db, artwork_id, owner_id)
+    if owner_id is not None:
+        message = None
+        if has_been_published(artwork):
+            message = APPROVED_PHOTOS
+        elif artwork.status == ArtworkStatus.pending_review:
+            message = PENDING_LOCKED
+        if message:
+            await db.rollback()
+            raise ArtworkLockedError(message)
     return artwork
 
 
@@ -119,7 +148,7 @@ async def add_image(
 
     alt = (alt_text or "").strip()[:MAX_ALT_TEXT_LENGTH] or None
 
-    artwork = await lock_artwork(db, artwork_id, owner_id)
+    artwork = await _lock_for_photos(db, artwork_id, owner_id)
     existing = await list_images(db, artwork.id)
     if len(existing) >= MAX_IMAGES_PER_ARTWORK:
         await db.rollback()
@@ -174,7 +203,7 @@ async def delete_image(
     resolve_storage=storage_for_provider,
     owner_id: uuid.UUID | None = None,
 ) -> None:
-    artwork = await lock_artwork(db, artwork_id, owner_id)
+    artwork = await _lock_for_photos(db, artwork_id, owner_id)
     images = await list_images(db, artwork.id)
     target = next((i for i in images if i.id == image_id), None)
     if target is None:
@@ -223,7 +252,7 @@ async def reorder_images(
     ordered_ids: list[uuid.UUID],
     owner_id: uuid.UUID | None = None,
 ) -> list[ArtworkImage]:
-    artwork = await lock_artwork(db, artwork_id, owner_id)
+    artwork = await _lock_for_photos(db, artwork_id, owner_id)
     images = await list_images(db, artwork.id)
     if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != {i.id for i in images}:
         await db.rollback()
@@ -266,7 +295,7 @@ async def set_primary(
     image_id: uuid.UUID,
     owner_id: uuid.UUID | None = None,
 ) -> list[ArtworkImage]:
-    artwork = await lock_artwork(db, artwork_id, owner_id)
+    artwork = await _lock_for_photos(db, artwork_id, owner_id)
     images = await list_images(db, artwork.id)
     target = next((i for i in images if i.id == image_id), None)
     if target is None:

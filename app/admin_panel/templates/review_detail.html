@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Review: {{ artwork.title }}{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <p><a href="/admin/reviews">&larr; Review queue</a></p>
+  <h1>{{ artwork.title }}</h1>
+  <p>by {{ artist_name }} &middot; <a href="/admin/artworks/{{ artwork.id }}/edit">edit details or photos</a></p>
+  {% if errors.approve %}<p class="error">{{ errors.approve }}</p>{% endif %}
+  {% if errors %}<p class="error">Nothing was changed. Please fix the problem below.</p>{% endif %}
+
+  <div class="grid">
+    {% for image in images %}
+      <div class="card"><a href="{{ image.url }}"><img src="{{ image.preview_url or image.url }}" alt="{{ image.alt_text or artwork.title }}"></a></div>
+    {% else %}
+      <p>No images.</p>
+    {% endfor %}
+  </div>
+  <table>
+    {% for label, value in [("Year", values.year), ("Medium", values.medium), ("Dimensions", values.dimensions),
+                           ("Width (cm)", values.width_cm), ("Height (cm)", values.height_cm),
+                           ("Category", values.category), ("Description", values.description)] %}
+      <tr><th>{{ label }}</th><td style="white-space: pre-wrap">{{ value }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>Approve and publish</h2>
+  <form class="form-grid" method="post" action="/admin/reviews/{{ artwork.id }}/approve">
+    {{ csrf_field(request) }}
+    <input type="hidden" name="seen" value="{{ seen }}">
+    <label>Listing type
+      <select name="listing_type">
+        {% for lt in listing_types %}<option value="{{ lt }}" {% if values.listing_type == lt %}selected{% endif %}>{{ lt }}</option>{% endfor %}
+      </select>
+      {% if errors.listing_type %}<span class="field-error">{{ errors.listing_type }}</span>{% endif %}
+    </label>
+    <label>Price (INR; only for items listed for sale)
+      <input type="text" inputmode="decimal" name="price" value="{{ values.price }}">
+      {% if errors.price %}<span class="field-error">{{ errors.price }}</span>{% endif %}
+    </label>
+    {# problems with the artist's own fields are fixed on the edit page #}
+    {% for field in ("title", "year", "medium", "dimensions", "category", "description", "width_cm", "height_cm") %}
+      {% if errors[field] %}<span class="field-error">{{ errors[field] }}</span>{% endif %}
+    {% endfor %}
+    <button type="submit">Approve and publish</button>
+  </form>
+
+  <h2>Send back to the artist</h2>
+  <form class="form-grid" method="post" action="/admin/reviews/{{ artwork.id }}/send-back">
+    {{ csrf_field(request) }}
+    <input type="hidden" name="seen" value="{{ seen }}">
+    <label>What should they change? (the artist sees this)
+      <textarea name="note" rows="4" maxlength="{{ max_note }}" required>{{ values.note }}</textarea>
+      {% if errors.note %}<span class="field-error">{{ errors.note }}</span>{% endif %}
+    </label>
+    <button type="submit">Send back</button>
+  </form>
+{% endblock %}

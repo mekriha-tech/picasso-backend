@@ -2,10 +2,11 @@
 {% block title %}Artworks{% endblock %}
 {% block body %}
   <nav>
-    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>
     <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
   </nav>
   <h1>Artworks <a href="/admin/artworks/new" style="font-size:0.5em">+ New artwork</a></h1>
+  <p><a href="/admin/reviews">Review queue</a> <span class="badge">{{ pending_count }} waiting</span></p>
   <p><a href="/admin/artists">Bulk upload artworks (choose an artist)</a></p>
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}

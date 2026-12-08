@@ -1252,6 +1252,7 @@
       "ArtworkStatus": {
         "enum": [
           "draft",
+          "pending_review",
           "published",
           "reserved",
           "sold",
@@ -2045,6 +2046,10 @@
       },
       "StudioArtworkCard": {
         "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2081,6 +2086,17 @@
             ],
             "title": "Primary Preview Url"
           },
+          "review_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Note"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -2102,7 +2118,9 @@
           "status",
           "primary_image_url",
           "primary_preview_url",
-          "created_at"
+          "created_at",
+          "review_note",
+          "approved"
         ],
         "title": "StudioArtworkCard",
         "type": "object"
@@ -2110,6 +2128,10 @@
       "StudioArtworkOut": {
         "description": "One artwork with its editable fields. Money and centimetres are strings.",
         "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
           "category": {
             "anyOf": [
               {
@@ -2212,6 +2234,17 @@
             ],
             "title": "Primary Preview Url"
           },
+          "review_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Note"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -2265,6 +2298,8 @@
           "primary_image_url",
           "primary_preview_url",
           "created_at",
+          "review_note",
+          "approved",
           "description",
           "year",
           "medium",
@@ -2308,7 +2343,7 @@
         "type": "object"
       },
       "StudioArtworkWrite": {
-        "description": "Body of both create (`title` required) and PATCH (only sent keys change). Unknown keys,\nincluding `status`, `sold`, `sold_price`, `is_featured` and `artist_id`, are ignored.\nMoney and centimetres must be strings; a JSON number is rejected.",
+        "description": "Body of both create (`title` required) and PATCH (only sent keys change). Unknown keys,\nincluding `status`, `sold`, `sold_price`, `is_featured` and `artist_id`, are ignored.\nMoney and centimetres must be strings; a JSON number is rejected. `listing_type` and `price`\nare set by an admin: only null, `display` or the current value are accepted.",
         "properties": {
           "category": {
             "anyOf": [
@@ -2482,6 +2517,10 @@
             "title": "Draft",
             "type": "integer"
           },
+          "pending_review": {
+            "title": "Pending Review",
+            "type": "integer"
+          },
           "published": {
             "title": "Published",
             "type": "integer"
@@ -2505,6 +2544,7 @@
         },
         "required": [
           "draft",
+          "pending_review",
           "published",
           "reserved",
           "sold",
@@ -5262,6 +5302,55 @@
         ]
       }
     },
+    "/api/v1/studio/artworks/{artwork_id}/submit": {
+      "post": {
+        "description": "Send a draft to the admin review queue.",
+        "operationId": "submit_my_artwork_api_v1_studio_artworks__artwork_id__submit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artwork_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Artwork Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioArtworkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit My Artwork",
+        "tags": [
+          "Artist Studio"
+        ]
+      }
+    },
     "/api/v1/studio/artworks/{artwork_id}/unlist": {
       "post": {
         "operationId": "unlist_my_artwork_api_v1_studio_artworks__artwork_id__unlist_post",
@@ -5305,6 +5394,55 @@
           }
         ],
         "summary": "Unlist My Artwork",
+        "tags": [
+          "Artist Studio"
+        ]
+      }
+    },
+    "/api/v1/studio/artworks/{artwork_id}/withdraw": {
+      "post": {
+        "description": "Take a work back out of the review queue, as a draft.",
+        "operationId": "withdraw_my_artwork_api_v1_studio_artworks__artwork_id__withdraw_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artwork_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Artwork Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioArtworkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Withdraw My Artwork",
         "tags": [
           "Artist Studio"
         ]

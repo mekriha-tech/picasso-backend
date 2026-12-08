@@ -41,6 +41,7 @@ wishlist, or notification model/endpoint in the codebase.
 | GET | `/api/v1/studio/overview` | ✅ (approved artists, see §3) |
 | GET / POST | `/api/v1/studio/artworks` | ✅ (see §3) |
 | GET / PATCH / DELETE | `/api/v1/studio/artworks/{id}` | ✅ (see §3) |
+| POST | `/api/v1/studio/artworks/{id}/submit` · `/withdraw` | ✅ (see §3, artwork approval) |
 | POST | `/api/v1/studio/artworks/{id}/publish` · `/unlist` | ✅ (see §3) |
 | GET / POST / PUT / DELETE | `/api/v1/studio/artworks/{id}/images*` | ⚠️ multipart upload instead of PRD's original presigned PUT (see §3) |
 | GET / POST | `/api/v1/me/artist-application` | ✅ (see §3) |
@@ -363,13 +364,59 @@ unknown, soft-deleted **or another artist's** id (never 403).
 An artwork whose status is `removed` (set by a moderator) can be read, but every change to it or
 its images answers `409` `This artwork has been removed and can't be changed.`
 
+#### Artwork approval (issue #59)
+
+Statuses: `draft`, **`pending_review`**, `published`, `reserved`, `sold`, `unlisted`, `removed`.
+`pending_review` is never visible on any public endpoint.
+
+`draft` -> `submit` -> `pending_review` -> (admin) approve = `published`, or send back = `draft`
+with a `review_note`. `withdraw` returns `pending_review` to `draft`. Admins set price and listing
+type; artists only read them.
+
+Two fields on both the card and the full artwork:
+
+- `approved` (boolean): the work has been published at least once. Never goes back to `false`.
+  Use it, not `status`, to decide what is locked.
+- `review_note` (string or null): what the admin asked her to change. Set only on a `draft` that was
+  sent back; cleared when she submits again or the work is published by any route.
+
+What the artist may do:
+
+| | not approved, `draft` / `unlisted` | `pending_review` | approved |
+| --- | --- | --- | --- |
+| Edit `description` | yes | no | yes |
+| Edit other fields | yes | no | no |
+| Add / delete / reorder / set primary photo | yes | no | no |
+| Delete the artwork | yes | yes (not if approved) | no |
+| Submit | `draft` only | - | `draft` only |
+| Withdraw | no | yes | - |
+| Publish | no | no | `unlisted` only |
+| Unlist | `published` only | - | `published` only |
+
+A work can be both (an approved work an admin moved back to `draft` and she resubmitted): both sets
+of locks apply. Locked actions answer `409` `{"detail": "<message>"}`:
+
+- In review, any edit or photo change (when the work is also approved, photo changes give the
+  approved message): `This artwork is waiting for review, so it can't be changed. Withdraw it first
+  to make changes.`
+- Approved, editing anything but the description: `This artwork has been approved, so only its
+  description can be changed. Contact us to change anything else.`
+- Approved, photo change: `This artwork has been approved, so its photos can't be changed. Contact
+  us to change them.`
+- Approved, delete: `This artwork has been approved, so you can't delete it. Contact us to have it
+  removed.`
+
+(Messages are single lines; they are wrapped here.) On multi-file upload the same `409` is returned
+because no file is stored. Sending a field with its current value is not an edit.
+
 #### Shapes
 
 Card (`StudioArtworkCard`):
 
 ```json
-{"id": "uuid", "title": "Blue Hour", "slug": "blue-hour", "listing_type": "sale",
- "status": "draft", "primary_image_url": null, "primary_preview_url": null, "created_at": "2026-11-30T10:00:00Z"}
+{"id": "uuid", "title": "Blue Hour", "slug": "blue-hour", "listing_type": "display",
+ "status": "draft", "primary_image_url": null, "primary_preview_url": null,
+ "created_at": "2026-11-30T10:00:00Z", "review_note": null, "approved": false}
 ```
 
 Full artwork (`StudioArtworkOut`; money and centimetres are strings or null):
@@ -378,8 +425,9 @@ Full artwork (`StudioArtworkOut`; money and centimetres are strings or null):
 {"id": "uuid", "slug": "blue-hour", "title": "Blue Hour", "description": null, "year": 2024,
  "medium": "Oil on canvas", "dimensions": "60 x 90 cm", "width_cm": "60.00",
  "height_cm": "90.00", "category": "Landscape", "listing_type": "sale", "price": "16000.00",
- "status": "draft", "sold": false, "primary_image_url": null, "primary_preview_url": null,
- "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z"}
+ "status": "published", "sold": false, "primary_image_url": null, "primary_preview_url": null,
+ "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z",
+ "review_note": null, "approved": true}
 ```
 
 `primary_preview_url` (on the card, and so on the full artwork too) is the primary image's 800px
@@ -388,8 +436,8 @@ preview; see "Artwork card shape" under Public catalogue.
 #### Overview and list
 
 - `GET /api/v1/studio/overview` -> `200`
-  `{"total": 6, "by_status": {"draft": 5, "published": 1, "reserved": 0, "sold": 0, "unlisted": 0,
-  "removed": 0}, "by_listing_type": {"sale": 1, "auction": 0, "display": 5}, "recent": [card, ...]}`.
+  `{"total": 6, "by_status": {"draft": 5, "pending_review": 0, "published": 1, "reserved": 0,
+  "sold": 0, "unlisted": 0, "removed": 0}, "by_listing_type": {"sale": 1, "auction": 0, "display": 5}, "recent": [card, ...]}`.
   `recent` is the 5 newest. Soft-deleted artworks are never counted.
 - `GET /api/v1/studio/artworks?listing_type=&limit=&cursor=` -> `200`
   `{"items": [card, ...], "next_cursor": "..." | null}`. Newest first, every status except
@@ -400,37 +448,34 @@ preview; see "Artwork card shape" under Public catalogue.
 
 Body of create and PATCH, all optional except `title` on create:
 `title` (max 200), `description` (max 10000), `year` (integer), `medium` (max 200),
-`dimensions` (max 200), `width_cm`, `height_cm`, `category` (max 100), `listing_type`
-(`sale` or `display`; create defaults to `display`), `price`. `width_cm`, `height_cm` and `price`
-are **strings** (`"16000.00"`, at most 2 decimals, greater than 0); a JSON number is rejected.
-Unknown keys, including `status`, `sold`, `sold_price`, `is_featured`, `artist_id` and `slug`, are
-ignored.
+`dimensions` (max 200), `width_cm`, `height_cm`, `category` (max 100), `listing_type`, `price`.
+`width_cm`, `height_cm` and `price` are **strings** (`"60.00"`, at most 2 decimals, greater than
+0); a JSON number is rejected. Unknown keys, including `status`, `sold`, `sold_price`,
+`is_featured`, `artist_id` and `slug`, are ignored.
 
-- `POST /api/v1/studio/artworks` -> `201` full artwork, always `status: "draft"`.
+**`listing_type` and `price` are set by an admin.** Omit them. For compatibility, `null` or blank,
+`listing_type: "display"`, and the artwork's current value are accepted and **change nothing** (so
+`display` sent for a work that is for sale leaves it for sale with its price). Anything else is
+`422`: `{"detail": {"price": ["Picasso sets the price. Leave it empty."], "listing_type":
+["Picasso decides whether a work is for sale. Choose \"On display\"."]}}`.
+
+- `POST /api/v1/studio/artworks` -> `201` full artwork, always `status: "draft"`,
+  `listing_type: "display"`, `price: null`.
 - `GET /api/v1/studio/artworks/{id}` -> `200` full artwork (any status except soft-deleted).
   Images come from `.../images`.
 - `PATCH /api/v1/studio/artworks/{id}` -> `200` full artwork. Only the keys sent change; null or
-  blank clears an optional field. Changing `listing_type` to `display`
-  without sending `price` clears the price.
+  blank clears an optional field. See the approval table above for what is locked.
   - **The response `slug` can differ from the one you had** (see "Artwork slugs" below). Take it
     from the response; do not keep a cached slug after a title change. `id` never changes.
-  - `409` `Sold or reserved artworks can't change title, price or listing type.` Applies when the
-    artwork is `reserved`, `sold`, or has `sold: true`, and a **different** value is sent;
-    re-sending the current values is fine.
-- `DELETE /api/v1/studio/artworks/{id}` -> `204` (soft delete). `409`
-  `Sold artworks can't be deleted.` or
-  `Reserved artworks can't be deleted until the reservation is released.`
+  - `409` as listed under "Artwork approval". Reserved and sold works count as approved.
+- `DELETE /api/v1/studio/artworks/{id}` -> `204` (soft delete). `409` once approved.
 
 Validation errors on create and PATCH are `422` `{"detail": {"<field>": ["<message>"]}}`, for
-example `{"detail": {"price": ["A price is required for items listed for sale."]}}`. Messages:
-`Give the artwork a title.`, `Choose a listing type.`,
-`Auction listings can't be created here yet.` (on `listing_type`),
-`A price is required for items listed for sale.`, `Items on display only can't have a price.`,
-`Price must be a number.`, `Price must be greater than 0.`,
-`Price can have at most 2 decimal places.` (likewise `Width`, `Height`),
-`Year must be between 1000 and <next year>.`, length limits, and, for a published artwork that
-would lose `year` or `medium`,
-`Artwork needs a title, year, and medium before it can be published.` A wrong JSON type (such as a
+example `{"detail": {"title": ["Give the artwork a title."]}}`. Messages:
+`Give the artwork a title.`, the two admin-only messages above,
+`Width must be a number.`, `Width must be greater than 0.`,
+`Width can have at most 2 decimal places.` (likewise `Height`),
+`Year must be between 1000 and <next year>.` and length limits. A wrong JSON type (such as a
 numeric `price`) gets FastAPI's list-shaped `422`.
 
 #### Artwork slugs
@@ -441,13 +486,25 @@ unlisting, returning to draft and republishing. A title change that only affects
 punctuation keeps the slug. The same rule applies to edits made in the admin panel, review grid
 and CSV import.
 
-#### Publish and unlist (no body)
+#### Submit, withdraw, publish and unlist (no body)
 
-- `POST /api/v1/studio/artworks/{id}/publish` -> `200` full artwork. From `draft` or `unlisted`
-  only (`409` `Only draft or unlisted artworks can be published.`). PRD rule 10 failures are `409`
-  `Artwork needs a title, year, and medium before it can be published.` or
-  `Artwork needs at least one image before it can be published.`
-- `POST /api/v1/studio/artworks/{id}/unlist` -> `200` full artwork. From `published` only
+All answer `200` with the full artwork. `404` as for every artwork route; a `removed` work answers
+the `409` above.
+
+- `POST /api/v1/studio/artworks/{id}/submit` - `draft` -> `pending_review`; clears `review_note`.
+  `409`: `Artwork needs a title, year, and medium before it can be published.`,
+  `Artwork needs at least one image before it can be published.`,
+  `This artwork is already waiting for review.`, or
+  `Only draft artworks can be submitted for review.`
+- `POST /api/v1/studio/artworks/{id}/withdraw` - `pending_review` -> `draft`.
+  `409` `Only artworks waiting for review can be withdrawn.`
+- `POST /api/v1/studio/artworks/{id}/publish` - republishes an **approved**, `unlisted` work. `409`:
+  - draft: `This artwork needs approval before it can be published. Submit it for review.`
+  - in review: `This artwork is already waiting for review. It will be published once it is approved.`
+  - unlisted but never approved: `This artwork hasn't been approved yet. Contact us to publish it.`
+  - published, reserved or sold: `Only draft or unlisted artworks can be published.`
+  - the two rule 10 messages above
+- `POST /api/v1/studio/artworks/{id}/unlist` - from `published` only
   (`409` `Only published artworks can be unlisted.`).
 
 #### Studio images
@@ -475,8 +532,10 @@ PUT, because every image must pass server-side processing (EXIF strip, WebP full
   list; `422` unless every image is listed exactly once.
 - `POST /api/v1/studio/artworks/{id}/images/{image_id}/primary` -> `200` list.
 - `DELETE /api/v1/studio/artworks/{id}/images/{image_id}` -> `204`. `409`
-  `Artwork needs at least one image while it is published, reserved or sold.`; `502` (retry is safe).
+  `502` (retry is safe).
 - `404` `Image not found` for an image id that is not on that artwork.
+- Every upload, reorder, set-primary and delete answers `409` while the work is in review or once it
+  is approved (see "Artwork approval").
 
 ### Artist applications (`/me/artist-application*`)
 
@@ -609,8 +668,8 @@ Body: `{"reason": "string"}`. Rejects a `submitted` or `under_review` applicatio
 
 #### `GET /api/v1/admin/artworks?status=<status>`
 
-`status` is optional; when given it must be one of `draft`, `published`, `reserved`, `sold`,
-`unlisted`, `removed` — same 422-on-invalid-value behaviour as the applications endpoint above.
+`status` is optional; when given it must be one of `draft`, `pending_review`, `published`,
+`reserved`, `sold`, `unlisted`, `removed` — same 422-on-invalid-value behaviour as the applications endpoint above.
 - `200` → `list[ArtworkOut]` (`id`, `artist_id`, `title`, `slug`, `listing_type`, `status`,
   `primary_image_url`, `primary_preview_url`, `created_at`)
 
@@ -701,6 +760,18 @@ from the JSON API above:
   - `GET /admin/artworks` (optional `?status=`, same invalid-value-is-no-filter behaviour) — list
     view showing title, artist, listing type, and status, with an inline status-change form per
     row.
+  - **Review queue** (linked from every page and, with the waiting count, from `/admin/artworks`):
+    - `GET /admin/reviews` - works in `pending_review`, longest waiting first, with the count.
+    - `GET /admin/reviews/{id}` - photos and details, an approve form and a send-back form.
+    - `POST /admin/reviews/{id}/approve` (`listing_type` = `sale` | `display`, `price`) - sets both
+      and publishes in one transaction. Rules 8 and 10 apply with the usual messages (`422`, nothing
+      changes).
+    - `POST /admin/reviews/{id}/send-back` (`note`, required, max 1000) - back to `draft`; the artist
+      reads it as `review_note`.
+    - Both need CSRF, write `admin_audit_log` (`artwork_approved` / `artwork_sent_back`, with the
+      artwork id), and are refused if the work was withdrawn or resubmitted since the page was opened.
+    - Admins may also publish a `pending_review` work with the ordinary status change (keeps its
+      current listing type and price; not audit logged). Bulk review and CSV import list drafts only.
   - `GET /admin/artworks/new`, `POST /admin/artworks/new` - create a draft (artist, title, year,
     medium, dimensions, width/height cm, category, listing type, price, description). Validation
     errors re-render the form with `422`. Listing type is `sale` or `display`; `auction` is not
@@ -840,7 +911,7 @@ All params optional.
   today that means these two sorts return **no results at all**, since every artwork so far is
   `listing_type='display'`, which per the `display_has_no_price` CHECK constraint always has
   `price = NULL`. This isn't a bug; it'll start returning real results once `sale`-listing
-  artworks exist (artists can create them in the Studio).
+  artworks exist (an admin sets the price when approving or editing).
 - `min_price`/`max_price`: numeric strings; non-numeric or non-finite (`NaN`/`Infinity`) → `400`
 - `q`: plain `ILIKE '%...%'` on `title`, nothing fancier
 - `limit`: default 24, max 100
@@ -893,7 +964,7 @@ carry no preview URL; only the card-level `primary_preview_url` does.
 
 No params. Powers the homepage.
 - `200` → `{ "sale": [...up to 3 cards], "auction": [...up to 3], "display": [...up to 3] }`,
-  each ordered newest-first. `sale`/`auction` stay empty until artists publish `sale` works (Studio) or
+  each ordered newest-first. `sale`/`auction` stay empty until admins approve works as `sale` or
   auctions are built — that's correct, not a bug.
 
 #### `GET /api/v1/artists?limit=&cursor=`
@@ -1027,8 +1098,8 @@ for what's actually done and for the Bearer-auth gap above.
 8. ✅ `artist_profiles`, `artworks`, `artwork_images` tables (PRD §3.3, §3.5)
 9. ✅ Public catalogue: `GET /artworks`, `/artworks/{slug}`, `/artworks/featured`, `/artists`,
    `/artists/{slug}` — home/explore/detail pages can go live against real data now. `sale`/
-   `auction` listings and price sorting won't have real data until artists publish `sale` works
-   in the Studio (auction listings need Phase 4).
+   `auction` listings and price sorting won't have real data until admins approve works as
+   `sale` (auction listings need Phase 4).
 10. ✅ `artist_applications` + `application_works` tables (PRD §3.4); `/me/artist-application*`
     endpoints (rules 1–3)
 11. ✅ Admin review queue: `/admin/applications*` (rule 5–6, including the three-draft-artwork
@@ -1078,7 +1149,7 @@ for what's actually done and for the Bearer-auth gap above.
   `/artworks/{slug}`, `/artworks/featured` (homepage), `/artists`, `/artists/{slug}`. No auth
   needed on any of these. Right now there's a handful of real published artworks under one
   artist to build against on the live deployment; `sale`/`auction` listings and price-sorted
-  results stay empty until artists publish `sale` works, so don't build the "for sale" / "live auction"
+  results stay empty until admins approve works as `sale`, so don't build the "for sale" / "live auction"
   sections expecting real data yet — `display`-listing browsing is what's real today.
   `GET /testimonials` is real now (see §3); `/exhibitions` and `/exhibitions/{slug}` are real too (see §3): one button per gallery from the
   list, vendor galleries render `vr_tour_url` in an iframe, first-party ones render a 3D room from

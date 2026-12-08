@@ -11,7 +11,7 @@ from app.admin_panel.templates import templates
 from app.db.session import get_db
 from app.models.artwork import ArtworkStatus, ListingType
 from app.models.user import User
-from app.services import artwork_admin
+from app.services import artwork_admin, artwork_review
 from app.services import artwork_images as images_service
 from app.services import artworks as artworks_service
 from app.services import image_processing
@@ -118,6 +118,7 @@ async def artworks_list(
         "artworks_list.html",
         {
             "artworks": rows,
+            "pending_count": await artwork_review.pending_count(db),
             "current_status": status,
             "statuses": [s.value for s in ArtworkStatus],
             "error": error,

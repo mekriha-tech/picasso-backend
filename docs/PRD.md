@@ -52,6 +52,14 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 9. An artwork with an auction that has ≥1 bid cannot change `listing_type` or be deleted — it can only be cancelled by an admin.
 10. Publishing (`status: draft → published`) requires a title, at least one image, a year and a medium.
 
+**Artwork approval** (issue #59; numbered 10a-10e so later rule numbers do not move)
+
+- **10a.** An artist cannot publish a work for the first time. She submits a draft (`pending_review`; same requirements as rule 10) and may withdraw it. An admin approves it (sets listing type and price under rule 8, which publishes it) or sends it back to `draft` with a note.
+- **10b.** Price and listing type are set by admins only.
+- **10c.** While `pending_review`, the artist cannot edit the work or its photos. She can withdraw or delete it.
+- **10d.** *Approved* means ever published, and unlisting does not undo it. The artist cannot delete an approved work or add, delete, reorder or re-pick its photos, and can edit only the description. She can unlist and republish it.
+- **10e.** Admins keep full control, including publishing directly (bulk add, edit page, status change).
+
 **Auctions**
 11. `starts_at < ends_at`. `reserve_price > 0`.
 12. Minimum next bid = `max(current_highest, starting_price) + bid_increment`. Default increment ₹500, per-auction override.
@@ -78,7 +86,7 @@ Conventions: `id UUID PRIMARY KEY DEFAULT gen_random_uuid()` (pgcrypto), `create
 CREATE TYPE artist_status   AS ENUM ('none','pending','approved','rejected');
 CREATE TYPE application_status AS ENUM ('draft','submitted','under_review','approved','rejected');
 CREATE TYPE listing_type    AS ENUM ('sale','auction','display');
-CREATE TYPE artwork_status  AS ENUM ('draft','published','reserved','sold','unlisted','removed');
+CREATE TYPE artwork_status  AS ENUM ('draft','pending_review','published','reserved','sold','unlisted','removed');
 CREATE TYPE auction_status  AS ENUM ('scheduled','live','closed_won','closed_reserve_not_met','cancelled');
 CREATE TYPE order_status    AS ENUM ('pending_payment','paid','cancelled','refunded','fulfilled');
 CREATE TYPE order_source    AS ENUM ('direct','auction');
@@ -195,6 +203,8 @@ CREATE TABLE artworks (
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   deleted_at      TIMESTAMPTZ,
   original_filename TEXT,                  -- bulk-uploaded photo's name, for CSV matching only
+  review_note     TEXT,                    -- why it was sent back; only on a draft
+  submitted_at    TIMESTAMPTZ,             -- when it entered the review queue
   CONSTRAINT sale_needs_price CHECK (listing_type <> 'sale' OR price IS NOT NULL),
   CONSTRAINT display_has_no_price CHECK (listing_type <> 'display' OR price IS NULL)
 );
@@ -512,13 +522,14 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | --- | --- | --- |
 | GET | `/studio/overview` | Stat cards + recent activity in one call |
 | GET | `/studio/artworks?listing_type=` | My Artworks, with filter chips |
-| POST | `/studio/artworks` | Create (draft) |
-| GET | `/studio/artworks/{id}` | One of my artworks with all editable fields (edit form) |
-| PATCH | `/studio/artworks/{id}` | Edit; also the listing-type cycle button. Enforces rules 8–9. Sold or reserved: title, price and listing type are locked (409). `auction` is refused (422) until auctions exist |
-| POST | `/studio/artworks/{id}/publish` · `/unlist` | Status transitions |
-| DELETE | `/studio/artworks/{id}` | Soft delete; blocked (409) when reserved or sold, and once bids exist |
+| POST | `/studio/artworks` | Create (draft, `display`, no price) |
+| GET | `/studio/artworks/{id}` | One of my artworks with all editable fields (edit form), plus `approved` and `review_note` |
+| PATCH | `/studio/artworks/{id}` | Edit. `price` and `listing_type` are admin-only (422, rule 10b). 409 while in review (10c); approved works: description only (10d) |
+| POST | `/studio/artworks/{id}/submit` · `/withdraw` | Into and out of the review queue (rule 10a) |
+| POST | `/studio/artworks/{id}/publish` · `/unlist` | `publish` only republishes an approved, unlisted work; `unlist` from `published` |
+| DELETE | `/studio/artworks/{id}` | Soft delete; blocked (409) once approved (which includes reserved and sold), and once bids exist |
 | POST | `/studio/artworks/{id}/images` | Multipart, several files, processed server-side (EXIF strip, WebP full and preview; 15 MB, 40 MP, 12 per artwork). **Changed from presigned direct-to-S3** (issue #42): a presigned PUT would bypass processing |
-| GET / PUT / POST / DELETE | `/studio/artworks/{id}/images` · `/images/order` · `/images/{image_id}/primary` · `/images/{image_id}` | List, reorder, set primary, delete |
+| GET / PUT / POST / DELETE | `/studio/artworks/{id}/images` · `/images/order` · `/images/{image_id}/primary` · `/images/{image_id}` | List, reorder, set primary, delete. All photo changes are 409 while in review or once approved |
 | POST | `/studio/artworks/{id}/auction` | Create auction `{starting_price, reserve_price, bid_increment, starts_at, ends_at}` |
 | PATCH | `/studio/auctions/{id}` | Editable only while `bid_count = 0` |
 | GET | `/studio/auctions` · `/studio/orders` · `/studio/exhibitions` | The remaining studio tabs |
@@ -531,6 +542,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | POST | `/admin/applications/{id}/approve` | Runs rule 5 in one transaction |
 | POST | `/admin/applications/{id}/reject` | `{reason}` — emailed to the user |
 | GET/PATCH | `/admin/artworks` | Moderation |
+| HTML panel | `/admin/reviews*` | Artwork review queue: approve with listing type and price, or send back with a note (rule 10a). Both are audit logged. Not part of the JSON API |
 | POST | `/admin/auctions/{id}/cancel` · `/admin/bids/{id}/retract` | Rules 14, 9 |
 | HTML panel | `/admin/artists*` | Admin-created artists (account + profile + photo + one-time temporary password), attach a profile to an existing buyer, reissue a temporary password. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | HTML panel | `/admin/artists/{artist_profile_id}/bulk-artworks*` | Bulk-add drafts from photos (12 per batch), review grid with per-row publish (rules 8, 10), CSV details import with preview. Not part of the JSON API; see `docs/API_REFERENCE.md` |
