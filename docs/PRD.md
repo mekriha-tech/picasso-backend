@@ -72,7 +72,7 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 **Orders**
 18. An order is created either by a fixed-price purchase (`source = 'direct'`) or by a won auction (`source = 'auction'`).
 19. A fixed-price purchase locks the artwork: `artworks.status = 'reserved'` until payment succeeds (→ `sold`) or the payment window expires (→ back to `published`).
-20. When an artwork is `sold`, it flips to `listing_type = 'display'` with `sold = true` and `sold_price` set, which is exactly how the "Sold" card in the design renders.
+20. When an artwork is `sold`, it flips to `listing_type = 'display'` with `sold = true` and `sold_price` set, which is exactly how the "Sold" card in the design renders. `sold_at` is recorded and `price` cleared; `sold_price` defaults to the listed price (an admin may enter the amount paid; it stays empty for a work that never had a price). Moving a work out of `sold` corrects a mistaken sale: the earlier listing type and price are restored and the sale fields cleared (issue #63).
 
 ---
 
@@ -196,6 +196,8 @@ CREATE TABLE artworks (
   sold            BOOLEAN NOT NULL DEFAULT false,
   sold_price      NUMERIC(12,2),
   sold_at         TIMESTAMPTZ,
+  listing_type_before_sale listing_type,   -- what the sale replaced (rule 20), to undo a mistake
+  price_before_sale NUMERIC(12,2),
   primary_image_url TEXT,                  -- denormalised for card grids
   view_count      INTEGER NOT NULL DEFAULT 0,
   published_at    TIMESTAMPTZ,
@@ -580,7 +582,7 @@ The design's artwork card needs exactly these fields, so return them from every 
 
 `primary_preview_url` is the primary image's 800px preview, or `null` when none exists (external-URL images). `primary_image_url` stays the full-size URL. Every artwork card or list response carries both (issue #28), including the Studio and admin lists.
 
-`badge` is derived server-side so the label/colour mapping lives in one place: `auction → "Live Auction"` (red `#C60000`), `sale → "For Sale"` (blue `#1E377B`), `display + sold → "Sold"` (`#444`), `display → "On Display"` (`#6A6A6A`).
+`badge` is derived server-side so the label/colour mapping lives in one place: `auction → "Live Auction"` (red `#C60000`), `sale → "For Sale"` (blue `#1E377B`), `sold → "Sold"` (`#444`, whatever the listing type), `display → "On Display"` (`#6A6A6A`).
 
 Formatting stays on the client: INR `en-IN` with a `₹ ` prefix; countdown `Dd HH:MM:SS`. Send raw decimals and ISO 8601 UTC timestamps.
 

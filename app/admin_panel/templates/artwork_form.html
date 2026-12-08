@@ -75,7 +75,14 @@
       <p class="notice">The artist is waiting for a review. <a href="/admin/reviews/{{ artwork.id }}">Approve or send back</a></p>
     {% endif %}
     <p>Current status: <span class="badge">{{ artwork.status.value }}</span>
+      {% if artwork.sold %}<span class="badge">Sold</span>{% endif %}
       (publishing needs a title, year, medium and at least one image)</p>
+    {% if artwork.sold %}
+      <p>Sale price: {% if artwork.sold_price is not none %}INR {{ artwork.sold_price }}{% else %}not recorded{% endif %}{% if artwork.sold_at %}, on {{ artwork.sold_at.strftime("%d %b %Y") }}{% endif %}.</p>
+    {% endif %}
+    <p><small>The sale price is used only with status "sold"; leave it empty to use the listed price.
+      Visitors can see it. Moving a sold work to another status undoes the sale and brings back its
+      earlier listing and price.</small></p>
     <form class="inline" method="post" action="/admin/artworks/{{ artwork.id }}/status?next=edit">
       {{ csrf_field(request) }}
       <select name="new_status">
@@ -83,6 +90,7 @@
           <option value="{{ s }}" {% if artwork.status.value == s %}selected{% endif %}>{{ s }}</option>
         {% endfor %}
       </select>
+      <input type="text" inputmode="decimal" name="sold_price" placeholder="Sale price (INR)">
       <button type="submit">Update status</button>
     </form>
 

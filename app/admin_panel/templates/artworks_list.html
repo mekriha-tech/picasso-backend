@@ -25,7 +25,7 @@
         <td><a href="/admin/artworks/{{ artwork.id }}/edit">{{ artwork.title }}</a></td>
         <td>{{ artist_display_name }} <small><a href="/admin/artists/{{ artwork.artist_id }}/bulk-artworks">bulk upload</a></small></td>
         <td>{{ artwork.listing_type.value }}</td>
-        <td><span class="badge">{{ artwork.status.value }}</span></td>
+        <td><span class="badge">{{ artwork.status.value }}</span>{% if artwork.sold %} <span class="badge">Sold</span>{% endif %}</td>
         <td>
           <form class="inline" method="post" action="/admin/artworks/{{ artwork.id }}/status">{{ csrf_field(request) }}
             <select name="new_status">
@@ -33,6 +33,7 @@
                 <option value="{{ s }}" {% if artwork.status.value == s %}selected{% endif %}>{{ s }}</option>
               {% endfor %}
             </select>
+            <input type="text" inputmode="decimal" name="sold_price" size="14" placeholder="Sale price (INR)" title="Only with status sold. Empty uses the listed price. Visitors can see it.">
             <button type="submit">Update</button>
           </form>
         </td>

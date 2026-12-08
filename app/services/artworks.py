@@ -1,11 +1,14 @@
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.admin_audit_log import AdminAuditLog
 from app.models.artist_profile import ArtistProfile
-from app.models.artwork import Artwork, ArtworkStatus
+from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
+from app.models.user import User
 
 
 class InvalidArtworkStatusError(Exception):
@@ -18,6 +21,11 @@ class ArtworkNotPublishableError(Exception):
 
 class ArtworkGoneError(Exception):
     """The artwork was deleted before its row could be locked."""
+
+
+ACTION_MARK_SOLD = "artwork_marked_sold"
+ACTION_SALE_PRICE = "artwork_sale_price_changed"
+ACTION_UNDO_SALE = "artwork_sale_undone"
 
 
 PUBLIC_ARTWORK_STATUSES = {
@@ -115,9 +123,49 @@ async def check_publishable(db: AsyncSession, artwork: Artwork) -> None:
         )
 
 
-def apply_status(artwork: Artwork, new_status: ArtworkStatus) -> None:
-    """The bookkeeping of every status change. The caller locks the row, runs any checks and
-    commits."""
+def clear_sale(artwork: Artwork) -> None:
+    artwork.sold = False
+    artwork.sold_price = None
+    artwork.sold_at = None
+    artwork.listing_type_before_sale = None
+    artwork.price_before_sale = None
+
+
+def _record_sale(artwork: Artwork, sold_price: Decimal | None, sold_at: datetime | None) -> None:
+    """PRD rule 20. Safe to repeat: a recorded sale keeps its price and date, unless a new price
+    is given."""
+    if sold_price is not None:
+        artwork.sold_price = sold_price
+    elif not artwork.sold and artwork.sold_price is None:
+        artwork.sold_price = artwork.price  # stays empty for a work that had no price
+    if artwork.sold_at is None:
+        artwork.sold_at = sold_at or func.now()
+    artwork.sold = True
+    if artwork.listing_type != ListingType.display or artwork.price is not None:
+        artwork.listing_type_before_sale = artwork.listing_type
+        artwork.price_before_sale = artwork.price
+        artwork.listing_type = ListingType.display
+        artwork.price = None
+
+
+def _undo_sale(artwork: Artwork) -> None:
+    """The sale was a mistake: back to the listing it replaced. With nothing recorded the work
+    simply stays as it is (on display, no price)."""
+    if artwork.listing_type_before_sale is not None:
+        artwork.listing_type = artwork.listing_type_before_sale
+        artwork.price = artwork.price_before_sale
+    clear_sale(artwork)
+
+
+def apply_status(
+    artwork: Artwork,
+    new_status: ArtworkStatus,
+    *,
+    sold_price: Decimal | None = None,
+    sold_at: datetime | None = None,
+) -> None:
+    """The bookkeeping of every status change, including rule 20 on the way into and out of
+    `sold`. The caller locks the row, runs any checks and commits."""
     # Read before the status changes: leaving a public status must not forget that the work was
     # published, even on a row that has no date yet.
     published = new_status.value in PUBLIC_ARTWORK_STATUSES or has_been_published(artwork)
@@ -127,12 +175,58 @@ def apply_status(artwork: Artwork, new_status: ArtworkStatus) -> None:
         )
     if new_status != ArtworkStatus.draft:
         artwork.review_note = None
+    # Only leaving `sold` itself undoes a sale. A hidden row that carries one (old data) keeps it
+    # when published, so no other change can put a sold work back on sale.
+    if new_status == ArtworkStatus.sold:
+        _record_sale(artwork, sold_price, sold_at)
+    elif artwork.status == ArtworkStatus.sold:
+        _undo_sale(artwork)
     artwork.status = new_status
     if published and artwork.published_at is None:
         artwork.published_at = func.now()
 
 
-async def set_artwork_status(db: AsyncSession, artwork: Artwork, new_status: str) -> Artwork:
+async def add_audit(db: AsyncSession, actor: User, artwork: Artwork, action: str) -> None:
+    """An AdminAuditLog row for a decision about an artwork; the target is its artist."""
+    artist = (
+        await db.execute(
+            select(User)
+            .join(ArtistProfile, ArtistProfile.user_id == User.id)
+            .where(ArtistProfile.id == artwork.artist_id)
+        )
+    ).scalars().one()
+    db.add(
+        AdminAuditLog(
+            actor_id=actor.id, actor_email=str(actor.email), target_user_id=artist.id,
+            target_email=str(artist.email), action=action, artwork_id=artwork.id,
+        )
+    )
+
+
+def _sale_action(
+    artwork: Artwork, new_status: ArtworkStatus, sold_price: Decimal | None
+) -> str | None:
+    """What a status change does to the sale, for the audit log. Read before applying it."""
+    was_sold = artwork.status == ArtworkStatus.sold
+    if new_status != ArtworkStatus.sold:
+        return ACTION_UNDO_SALE if was_sold else None
+    if not was_sold or not artwork.sold:
+        return ACTION_MARK_SOLD
+    if sold_price is not None and sold_price != artwork.sold_price:
+        return ACTION_SALE_PRICE
+    return None
+
+
+async def set_artwork_status(
+    db: AsyncSession,
+    artwork: Artwork,
+    new_status: str,
+    *,
+    sold_price: Decimal | None = None,
+    actor: User | None = None,
+) -> Artwork:
+    """`sold_price` is the amount actually paid, used only with `sold`. With an `actor` (admin
+    paths), changes to a sale are audit logged."""
     valid_statuses = {s.value for s in ArtworkStatus}
     if new_status not in valid_statuses:
         raise InvalidArtworkStatusError(f"'{new_status}' is not a valid artwork status.")
@@ -140,7 +234,11 @@ async def set_artwork_status(db: AsyncSession, artwork: Artwork, new_status: str
     await lock_current(db, artwork)
     if new_status in PUBLIC_ARTWORK_STATUSES:
         await check_publishable(db, artwork)
-    apply_status(artwork, ArtworkStatus(new_status))
+    status = ArtworkStatus(new_status)
+    action = _sale_action(artwork, status, sold_price)
+    apply_status(artwork, status, sold_price=sold_price)
+    if actor is not None and action is not None:
+        await add_audit(db, actor, artwork, action)
     await db.commit()
     await db.refresh(artwork)
     return artwork

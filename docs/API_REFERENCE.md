@@ -685,6 +685,28 @@ returns a clean `422` rather than a query-param-style FastAPI error).
   `{"detail": "Artwork needs at least one image before it can be published."}` — **PRD rule 10**:
   enforced when the target status is `published`, `reserved`, or `sold` (any status the public
   catalogue below can show), not just `published` specifically. A draft's missing fields can be fixed in the HTML admin panel (edit page) and images added via the image endpoints above.
+- `status: "sold"` also applies the sale (see "Sold artworks" below). This endpoint takes no sale
+  price: it records the listed price. The admin panel can record a different one.
+
+#### Sold artworks (PRD rule 20, issue #63)
+
+Every status change goes through one service function, under the artwork's row lock.
+- **Into `sold`:** `sold: true`, `sold_price` (the listed price unless the admin types the amount
+  paid; `null` if the work had no price), `sold_at`, `listing_type: "display"`, `price: null`,
+  badge "Sold". The replaced listing type and price are stored internally, never returned.
+- **`sold` again:** the sale is kept. A newly typed sale price replaces `sold_price` only.
+- **Out of `sold`** (correcting a mistake): the earlier listing type and price come back and the
+  sale fields are cleared. With nothing recorded the work stays on display with no price.
+- While sold, listing type and price cannot be changed anywhere (`Sold artworks can't change
+  listing type or price.`).
+- Marking sold, changing the sale price and undoing a sale are audit logged.
+- A sold work is not returned by `listing_type=sale`, price filters, price sorts or the featured
+  sale row. It is listed under `listing_type=display` (including the featured display row).
+- Old data only: an unlisted or other hidden work may carry `sold: true`. Publishing it keeps the
+  sale, so it shows as "Sold".
+
+**Reserved** (open, issue #64): a reserved work still returns its `listing_type`, `price` and badge
+"For Sale". Offer purchase only when `status` is `published` and `sold` is `false`.
 
 #### Artwork images (admin, Bearer auth)
 
@@ -782,6 +804,9 @@ from the JSON API above:
   - `GET/POST /admin/artworks/{id}/edit` - edit details, change status, manage images. Published,
     reserved or sold artworks must keep title, year and medium (rule 10). Sold artworks cannot
     change listing type or price.
+  - `POST /admin/artworks/{id}/status` (`new_status`, optional `sold_price`; list and edit pages) -
+    `sold_price` is read only with `new_status=sold`: a positive amount with at most 2 decimals,
+    otherwise nothing changes and the error is shown. See "Sold artworks".
   - `POST /admin/artworks/{id}/images` (multi-file `files`), `POST .../images/{image_id}/delete`,
     `.../primary`, `.../move` (`direction=up|down`) - same service as the JSON image endpoints.
     Deleting the last image of a published/reserved/sold artwork is refused.
@@ -942,6 +967,9 @@ grids and thumbnails. `primary_image_url` is unchanged (full size, at most 2400p
 `null` when there is none (external-URL images such as seeded rows, or no image at all); the
 server does not substitute the full URL, so render
 `primary_preview_url ?? primary_image_url`.
+
+`badge` is "Sold" for any sold work, whatever its listing type. A sold work has `price: null`;
+`sold_price` is the amount to show, and can itself be `null`.
 
 `price`/`sold_price` are **strings**, not JSON numbers, to avoid float precision loss — parse them
 client-side if you need to do math. `auction` is always `null` (no auctions table yet) and

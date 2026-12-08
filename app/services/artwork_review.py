@@ -12,7 +12,6 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.admin_audit_log import AdminAuditLog
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
@@ -76,22 +75,6 @@ async def _lock_pending(db: AsyncSession, artwork_id: uuid.UUID, seen: str) -> A
     return artwork
 
 
-async def _audit(db: AsyncSession, actor: User, artwork: Artwork, action: str) -> None:
-    artist = (
-        await db.execute(
-            select(User)
-            .join(ArtistProfile, ArtistProfile.user_id == User.id)
-            .where(ArtistProfile.id == artwork.artist_id)
-        )
-    ).scalars().one()
-    db.add(
-        AdminAuditLog(
-            actor_id=actor.id, actor_email=str(actor.email), target_user_id=artist.id,
-            target_email=str(artist.email), action=action, artwork_id=artwork.id,
-        )
-    )
-
-
 async def approve(
     db: AsyncSession, actor: User, artwork_id: uuid.UUID, *, listing_type: str, price: str,
     seen: str,
@@ -109,7 +92,7 @@ async def approve(
         raise
     artwork.listing_type, artwork.price = clean["listing_type"], clean["price"]
     artworks_service.apply_status(artwork, ArtworkStatus.published)
-    await _audit(db, actor, artwork, ACTION_APPROVE)
+    await artworks_service.add_audit(db, actor, artwork, ACTION_APPROVE)
     await db.commit()
     await db.refresh(artwork)
     return artwork
@@ -127,7 +110,7 @@ async def send_back(
     artwork = await _lock_pending(db, artwork_id, seen)
     artworks_service.apply_status(artwork, ArtworkStatus.draft)
     artwork.review_note = note
-    await _audit(db, actor, artwork, ACTION_SEND_BACK)
+    await artworks_service.add_audit(db, actor, artwork, ACTION_SEND_BACK)
     await db.commit()
     await db.refresh(artwork)
     return artwork
