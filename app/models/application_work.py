@@ -23,6 +23,12 @@ class ApplicationWork(Base):
     medium: Mapped[str | None] = mapped_column(Text)
     dimensions: Mapped[str | None] = mapped_column(Text)
     image_url: Mapped[str] = mapped_column(Text, nullable=False)
+    # Set only for photos uploaded to our storage (same meaning as on artwork_images); NULL for an
+    # external image_url link.
+    preview_url: Mapped[str | None] = mapped_column(Text)
+    storage_provider: Mapped[str | None] = mapped_column(Text)
+    storage_key: Mapped[str | None] = mapped_column(Text)
+    preview_storage_key: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         CheckConstraint("slot_index BETWEEN 0 AND 2", name="application_works_slot_index_check"),

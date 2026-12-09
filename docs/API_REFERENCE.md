@@ -47,6 +47,7 @@ no auction, wishlist, or notification model/endpoint in the codebase.
 | GET / POST / PUT / DELETE | `/api/v1/studio/artworks/{id}/images*` | ⚠️ multipart upload instead of PRD's original presigned PUT (see §3) |
 | GET / POST | `/api/v1/me/artist-application` | ✅ (see §3) |
 | PUT / DELETE | `/api/v1/me/artist-application/works/{slot}` | ✅ (see §3) |
+| POST / DELETE | `/api/v1/me/artist-application/works/{slot}/image` | ✅ (see §3) |
 | POST | `/api/v1/me/artist-application/submit` | ✅ (see §3) |
 | GET | `/api/v1/admin/applications` | ✅ (see §3) |
 | POST | `/api/v1/admin/applications/{id}/claim` · `/approve` · `/reject` | ✅ (see §3) |
@@ -704,11 +705,16 @@ works.
     "submitted_at": null, "reviewed_at": null, "rejection_reason": null,
     "works": [
       { "slot_index": 0, "title": "string", "year": 2024, "medium": "string",
-        "dimensions": "string", "image_url": "https://..." }
+        "dimensions": "string", "image_url": "https://...", "preview_url": "https://..." }
     ]
   }
   ```
 - `404` → `{"detail": "No application yet"}`
+
+`image_url` is always the final, renderable URL (an uploaded photo's 2400px WebP, or the external
+link the applicant gave). `preview_url` is the 800px WebP for uploaded photos and `null` for an
+external link. After a rejection, an uploaded photo's files are deleted and its `image_url` becomes
+`""` (only visible to admins; the applicant no longer sees a rejected application).
 
 `phone` is `null` only on applications filed before it existed. `contact_email` is the address
 given, or the account email when none was given. `location` and `primary_medium` are `null` when
@@ -748,6 +754,10 @@ Blank strings count as not given. Invalid values return FastAPI's standard `422`
 { "title": "string", "image_url": "https://...", "year": 2024, "medium": "string",
   "dimensions": "string" }
 ```
+`image_url` is now **optional**: omit it (or send the slot's current `image_url`) to keep the photo
+already uploaded to this slot. Sending a different URL replaces an uploaded photo (its files are
+deleted). Omitting it for a slot with no image yet returns `422 {"detail": "Add a photo or an
+image_url for this work."}`.
 - `200` → `ApplicationWorkOut`
 - `422` → `{"detail": "slot must be 0 or 1"}`
 - `404` → `{"detail": "No application yet"}` (no open application to attach the work to)
@@ -758,6 +768,45 @@ Blank strings count as not given. Invalid values return FastAPI's standard `422`
 Clears one work slot on the draft. Accepts `0`, `1` or `2` (`2` only so an old three-work draft can be trimmed; otherwise `422 {"detail": "slot must be 0, 1 or 2"}`).
 - `204` → no body
 - `422` / `404` / `409` → same conditions as `PUT`, above.
+
+#### `POST /api/v1/me/artist-application/works/{slot}/image`
+
+Uploads a photo for a work. `multipart/form-data` with one file field named **`file`** (JPEG, PNG or
+WebP, up to 15 MB and 40 megapixels). The filename and declared content type are ignored; the bytes
+must decode as a real image. The server stores a WebP full image (long edge <= 2400px) and an 800px
+preview; the original is not kept. `slot` must be `0` or `1`.
+```
+curl -X POST .../api/v1/me/artist-application/works/0/image \
+  -H "Authorization: Bearer <token>" -F "file=@painting.jpg"
+```
+If the slot has no work yet one is created with an empty `title`; fill title and details with
+`PUT` (without `image_url`). Uploading to a slot that already has a photo replaces it and deletes
+the old files. Only the caller's own application, and only while it is a `draft`.
+- `200` → `ApplicationWorkOut`:
+  ```jsonc
+  { "slot_index": 0, "title": "", "year": null, "medium": null, "dimensions": null,
+    "image_url": "https://cdn.example.com/production/artworks/<hex>.webp",
+    "preview_url": "https://cdn.example.com/production/artworks/<hex>.webp" }
+  ```
+- `401` not signed in; `403 password_change_required` while the temporary password is unchanged
+- `404` → `{"detail": "No application yet"}`
+- `409` → `{"detail": "Cannot edit an application after it's been submitted."}`
+- `413` → `{"detail": "Image is too large. The maximum size is 15 MB."}` or
+  `{"detail": "Image dimensions are too large. The maximum is 40 megapixels."}`
+- `422` → `{"detail": "That file is not a valid JPEG, PNG or WebP image."}` or
+  `{"detail": "slot must be 0 or 1"}` (also FastAPI's standard `422` when `file` is missing)
+- `502` → `{"detail": "Could not store the image."}`; `503` → `{"detail": "Image storage is not configured."}`
+
+#### `DELETE /api/v1/me/artist-application/works/{slot}/image`
+
+Removes the slot's photo and its stored files. A work cannot exist without an image, so this clears
+the whole slot, the same as `DELETE .../works/{slot}` (which also deletes stored files). Accepts `0`,
+`1` or `2`. Idempotent.
+- `204` → no body
+- `401` / `403` / `404` / `409` / `422` → as above.
+
+File cleanup is best effort and never fails the request. Files are also deleted when an admin
+rejects the application, and are never deleted while an artwork still uses them.
 
 #### `POST /api/v1/me/artist-application/submit`
 
@@ -773,6 +822,7 @@ Submits the open application for admin review. Works are optional (0 to 2); `ful
       "phone": ["Tell us your phone number."]
   } }
   ```
+  A work created by upload but never given a title returns `"works": ["Give each work a title."]`.
   Two whole-application (not field-specific) errors use the `non_field_errors` key instead of a
   field name:
   - Reapply cooldown after a rejection: `{"detail": {"non_field_errors": ["You can reapply on

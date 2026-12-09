@@ -13,6 +13,7 @@ from app.schemas.artist_application import ArtistApplicationAdminOut, RejectRequ
 from app.schemas.artwork import ArtworkOut, ArtworkStatusUpdate
 from app.services import artist_applications as applications_service
 from app.services import artworks as artworks_service
+from app.services.storage import ImageStorage, get_image_storage
 
 router = APIRouter()
 
@@ -86,10 +87,13 @@ async def reject_application_route(
     payload: RejectRequest,
     current_admin: User = Depends(get_current_admin_user),
     db: AsyncSession = Depends(get_db),
+    storage: ImageStorage = Depends(get_image_storage),
 ):
     application = await _get_application_or_404(db, application_id)
     try:
-        application = await applications_service.reject_application(db, application, current_admin, payload.reason)
+        application = await applications_service.reject_application(
+            db, application, current_admin, payload.reason, storage
+        )
     except applications_service.ApplicationNotEditableError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     works = await applications_service.get_application_works(db, application.id)
