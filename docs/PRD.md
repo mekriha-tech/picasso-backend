@@ -9,7 +9,7 @@
 
 Picasso is a curated art marketplace with a VR gallery layer. Two things make it different from a generic storefront:
 
-1. **One account, optional artist upgrade.** There is no separate artist signup. Every user registers once as a buyer; any user can apply to become an artist by submitting three works, which a curator approves or rejects. Approval unlocks the Artist Studio.
+1. **One account, optional artist upgrade.** There is no separate artist signup. Every user registers once as a buyer; any user can apply to become an artist (contact details and, optionally, up to two sample works), which a curator approves or rejects. Approval unlocks the Artist Studio.
 2. **Three listing modes per artwork.** An artwork is either *for sale* at a fixed price, *up for bidding* in a timed auction against a reserve, or *on display* (portfolio or already sold, not purchasable). Listing type drives the entire UI and most business rules.
 
 ### Goals (v1)
@@ -34,11 +34,11 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 ## 2. Domain rules (implement these server-side; the UI only mirrors them)
 
 **Artist application**
-1. Exactly three works must be attached before an application can be submitted.
-2. `primary_medium` is required. Name and location are required.
+1. Sample works are optional: an application can be submitted with 0 to 2 works (`MAX_APPLICATION_WORKS = 2`); three or more is refused (422 `{"works": ["You can add up to 2 works."]}`). Applications filed under the earlier three-work rule stay valid.
+2. Name and a phone number are required (phone: Indian mobile, with or without +91/91/0 prefix and spaces, stored as `+91XXXXXXXXXX`; copy `Enter a valid 10-digit mobile number` when invalid, `Tell us your phone number.` when missing at submit). `contact_email` is optional and defaults to the account email. Location and primary medium are optional; if no medium is given, approval creates the profile with `Mixed media` because `artist_profiles.primary_medium` is NOT NULL. Phone, contact email and location stay on the application (admin only) and are not copied to the public profile. Applications that predate these fields (no phone) can still be approved.
 3. A user may have at most one application in `submitted` or `under_review` at a time.
 4. On submit → `users.artist_status = 'pending'`.
-5. On admin approve → `artist_status = 'approved'`, `artist_profiles` row created, and the three submitted works are created as `artworks` with `listing_type = 'display'` and `status = 'draft'` so the artist can list them.
+5. On admin approve → `artist_status = 'approved'`, `artist_profiles` row created, and the submitted works (none, one or two) are created as `artworks` with `listing_type = 'display'` and `status = 'draft'` so the artist can list them.
 6. On reject → `artist_status = 'rejected'` with a reason; the user may reapply after 30 days.
 
 **Sessions**
@@ -537,7 +537,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | POST | `/me/artist-application` | Creates/updates the draft |
 | PUT | `/me/artist-application/works/{slot}` | Sets slot 0–2 `{title, year, medium, dimensions, image_url}` |
 | DELETE | `/me/artist-application/works/{slot}` | Clears a slot |
-| POST | `/me/artist-application/submit` | Validates rules 1–3, sets `pending`. 422 with `{"works": ["Submit three works…"]}` / `{"primary_medium": ["Tell us your primary medium."]}` — reuse the prototype's exact copy |
+| POST | `/me/artist-application/submit` | Validates rules 1–3, sets `pending`. 422 with `{"works": ["You can add up to 2 works."]}` / `{"phone": ["Tell us your phone number."]}` / `{"full_name": ["Tell us your name."]}`. Admin panel: `GET /admin/applications/count` (session-gated JSON `{"count": n}`, submitted + under_review) feeds the waiting badge on the Applications nav link |
 
 ### 4.6a Artist profile (requires `artist_status = 'approved'`)
 | Method | Path | Notes |

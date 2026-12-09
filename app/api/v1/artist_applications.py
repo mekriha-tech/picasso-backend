@@ -18,6 +18,8 @@ def _to_out(application, works) -> dict:
         "id": application.id,
         "status": application.status,
         "full_name": application.full_name,
+        "phone": application.phone,
+        "contact_email": application.contact_email,
         "location": application.location,
         "primary_medium": application.primary_medium,
         "years_practising": application.years_practising,
@@ -79,8 +81,8 @@ async def set_my_application_work(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if slot not in (0, 1, 2):
-        raise HTTPException(status_code=422, detail="slot must be 0, 1, or 2")
+    if slot not in range(applications_service.MAX_APPLICATION_WORKS):
+        raise HTTPException(status_code=422, detail="slot must be 0 or 1")
     application = await _get_own_open_application_or_404(db, current_user)
     try:
         work = await applications_service.set_application_work(db, application, slot, payload)
@@ -102,8 +104,9 @@ async def clear_my_application_work(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if slot not in (0, 1, 2):
-        raise HTTPException(status_code=422, detail="slot must be 0, 1, or 2")
+    # Delete still accepts the legacy third slot so an old three-work draft can be trimmed.
+    if slot not in range(applications_service.LEGACY_WORK_SLOTS):
+        raise HTTPException(status_code=422, detail="slot must be 0, 1 or 2")
     application = await _get_own_open_application_or_404(db, current_user)
     try:
         await applications_service.clear_application_work(db, application, slot)

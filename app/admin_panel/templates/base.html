@@ -27,6 +27,23 @@
 <body>
   {% block body %}{% endblock %}
   <script>
+    // Progressive enhancement: waiting-applications badge on the nav link (the owner gets no email).
+    (function () {
+      var link = document.querySelector('nav a[href="/admin/applications"]');
+      if (!link) return;
+      fetch("/admin/applications/count", { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || !d.count) return;
+          var b = document.createElement("span");
+          b.className = "badge";
+          b.textContent = String(d.count);
+          b.title = d.count + " application(s) waiting for review";
+          link.appendChild(document.createTextNode(" "));
+          link.appendChild(b);
+        })
+        .catch(function () {});
+    })();
     // Progressive enhancement: the "amount paid" box is only relevant for status "sold".
     // Without JS it stays visible; the server rejects a value sent with any other status.
     document.querySelectorAll('form select[name="new_status"]').forEach(function (select) {

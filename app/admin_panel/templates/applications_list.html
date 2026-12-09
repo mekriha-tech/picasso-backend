@@ -16,11 +16,13 @@
     </select>
   </form>
   <table>
-    <tr><th>Applicant</th><th>Medium</th><th>Status</th><th>Submitted</th><th></th></tr>
+    <tr><th>Applicant</th><th>Phone</th><th>Medium</th><th>Works</th><th>Status</th><th>Submitted</th><th></th></tr>
     {% for application, works, email in rows %}
       <tr>
         <td>{{ application.full_name }} ({{ email }})</td>
-        <td>{{ application.primary_medium }}</td>
+        <td>{{ application.phone or "—" }}</td>
+        <td>{{ application.primary_medium or "—" }}</td>
+        <td>{{ works|length }}</td>
         <td><span class="badge">{{ application.status.value }}</span></td>
         <td>{{ application.submitted_at or "—" }}</td>
         <td><a href="/admin/applications/{{ application.id }}">Review</a></td>

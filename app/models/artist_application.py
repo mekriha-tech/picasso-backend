@@ -34,8 +34,10 @@ class ArtistApplication(Base):
         nullable=False,
     )
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
-    location: Mapped[str] = mapped_column(Text, nullable=False)
-    primary_medium: Mapped[str] = mapped_column(Text, nullable=False)
+    location: Mapped[str | None] = mapped_column(Text)
+    primary_medium: Mapped[str | None] = mapped_column(Text)
+    phone: Mapped[str | None] = mapped_column(Text)
+    contact_email: Mapped[str | None] = mapped_column(Text)
     years_practising: Mapped[int | None] = mapped_column(SmallInteger)
     website_url: Mapped[str | None] = mapped_column(Text)
     instagram: Mapped[str | None] = mapped_column(Text)

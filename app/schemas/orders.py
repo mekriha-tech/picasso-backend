@@ -5,7 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-_MOBILE_RE = re.compile(r"^[6-9]\d{9}$")
+from app.services.phone import normalize_indian_mobile
+
 _PINCODE_RE = re.compile(r"^\d{6}$")
 
 
@@ -57,17 +58,7 @@ class PurchaseRequest(BaseModel):
     @classmethod
     def _phone(cls, v):
         """An Indian mobile, with or without +91 / 91 / 0, spaces or dashes. Stored as +91XXXXXXXXXX."""
-        if isinstance(v, str):
-            digits = re.sub(r"[\s\-()]", "", v)
-            digits = digits[1:] if digits.startswith("+") else digits
-            if digits.isdigit():
-                for prefix in ("91", "0"):
-                    if digits.startswith(prefix) and len(digits) > 10:
-                        digits = digits[len(prefix):]
-                        break
-                if _MOBILE_RE.match(digits):
-                    return "+91" + digits
-        raise ValueError("Enter a valid 10-digit mobile number")
+        return normalize_indian_mobile(v)
 
 
 class PayRequest(BaseModel):

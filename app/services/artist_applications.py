@@ -16,6 +16,16 @@ from app.models.artwork_image import ArtworkImage
 from app.services.slugs import generate_unique_slug
 
 
+# A collector can attach up to this many sample works (0 is fine). The DB slot CHECK still allows
+# slot 0-2 so applications filed under the old three-work rule remain valid rows.
+MAX_APPLICATION_WORKS = 2
+LEGACY_WORK_SLOTS = 3
+
+# artist_profiles.primary_medium is NOT NULL and the admin cannot yet edit a profile, so an
+# application filed without a medium gets this neutral default at approval.
+DEFAULT_PRIMARY_MEDIUM = "Mixed media"
+
+
 class ApplicationNotEditableError(Exception):
     """Raised when trying to change an application that's no longer a draft, or no longer
     submitted/under_review (see Task 9's use of this for approve/reject/claim)."""
@@ -57,7 +67,14 @@ async def create_or_update_draft(
         application = ArtistApplication(user_id=user_id)
         db.add(application)
 
+    if data.contact_email is not None:
+        contact_email = data.contact_email
+    else:
+        contact_email = (await db.execute(select(User.email).where(User.id == user_id))).scalar_one_or_none()
+
     application.full_name = data.full_name
+    application.phone = data.phone
+    application.contact_email = contact_email
     application.location = data.location
     application.primary_medium = data.primary_medium
     application.years_practising = data.years_practising
@@ -134,14 +151,12 @@ async def submit_application(db: AsyncSession, application: ArtistApplication) -
 
     works = await get_application_works(db, application.id)
     errors: dict[str, list[str]] = {}
-    if len(works) != 3:
-        errors["works"] = ["Submit three works…"]
-    if not application.primary_medium:
-        errors["primary_medium"] = ["Tell us your primary medium."]
+    if len(works) > MAX_APPLICATION_WORKS:
+        errors["works"] = [f"You can add up to {MAX_APPLICATION_WORKS} works."]
     if not application.full_name:
         errors["full_name"] = ["Tell us your name."]
-    if not application.location:
-        errors["location"] = ["Tell us your location."]
+    if not application.phone:
+        errors["phone"] = ["Tell us your phone number."]
     if errors:
         raise ApplicationValidationError(errors)
 
@@ -185,8 +200,6 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
         raise ApplicationNotEditableError("Only a submitted or under-review application can be approved.")
 
     works = await get_application_works(db, application.id)
-    if len(works) != 3:
-        raise ApplicationNotEditableError("Application no longer has exactly three works.")
 
     profile_slugs_result = await db.execute(select(ArtistProfile.slug))
     existing_profile_slugs = {row[0] for row in profile_slugs_result.all()}
@@ -196,7 +209,7 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
         user_id=application.user_id,
         display_name=application.full_name,
         slug=profile_slug,
-        primary_medium=application.primary_medium,
+        primary_medium=application.primary_medium or DEFAULT_PRIMARY_MEDIUM,
         years_practising=application.years_practising,
         statement=application.statement,
         website_url=application.website_url,
@@ -278,3 +291,13 @@ async def list_applications(
         works = await get_application_works(db, application.id)
         rows.append((application, works, email))
     return rows
+
+
+async def count_waiting_applications(db: AsyncSession) -> int:
+    """Applications the owner still has to decide on (submitted or under review)."""
+    result = await db.execute(
+        select(func.count()).select_from(ArtistApplication).where(
+            ArtistApplication.status.in_([ApplicationStatus.submitted, ApplicationStatus.under_review])
+        )
+    )
+    return int(result.scalar_one())
