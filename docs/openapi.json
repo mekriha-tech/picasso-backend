@@ -3480,6 +3480,25 @@
         "title": "WebhookAck",
         "type": "object"
       },
+      "WishlistStateOut": {
+        "properties": {
+          "artwork_id": {
+            "format": "uuid",
+            "title": "Artwork Id",
+            "type": "string"
+          },
+          "in_wishlist": {
+            "title": "In Wishlist",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artwork_id",
+          "in_wishlist"
+        ],
+        "title": "WishlistStateOut",
+        "type": "object"
+      },
       "app__schemas__artwork__ArtworkImageOut": {
         "properties": {
           "alt_text": {
@@ -4530,6 +4549,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Featured Artworks Route",
         "tags": [
           "Catalogue"
@@ -5647,6 +5671,159 @@
         "summary": "Get My Order",
         "tags": [
           "Orders"
+        ]
+      }
+    },
+    "/api/v1/me/wishlist": {
+      "get": {
+        "operationId": "list_wishlist_route_api_v1_me_wishlist_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedArtworksOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Wishlist Route",
+        "tags": [
+          "Wishlist"
+        ]
+      }
+    },
+    "/api/v1/me/wishlist/{artwork_id}": {
+      "delete": {
+        "operationId": "remove_from_wishlist_route_api_v1_me_wishlist__artwork_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artwork_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Artwork Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove From Wishlist Route",
+        "tags": [
+          "Wishlist"
+        ]
+      },
+      "post": {
+        "operationId": "add_to_wishlist_route_api_v1_me_wishlist__artwork_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artwork_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Artwork Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WishlistStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add To Wishlist Route",
+        "tags": [
+          "Wishlist"
         ]
       }
     },

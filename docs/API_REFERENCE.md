@@ -18,8 +18,8 @@ Status legend: ✅ implemented & deployed · 🚧 not built yet · ⚠️ implem
 
 Auth (including login), the artist-application submission flow, the admin approval flow
 (JSON + an HTML admin panel), and the public catalogue (artworks + artists browsing) all exist
-and are deployed, as are the public VR galleries (`/exhibitions`). Fixed-price checkout (orders, Razorpay) is built (see "Checkout and orders" in section 3). There is still
-no auction, wishlist, or notification model/endpoint in the codebase.
+and are deployed, as are the public VR galleries (`/exhibitions`). Fixed-price checkout (orders, Razorpay) is built (see "Checkout and orders" in section 3). The wishlist (heart) is built (`/me/wishlist*`, see "Wishlist" in section 3). There is still
+no auction or notification model/endpoint in the codebase.
 
 | Method | Path | Status |
 | --- | --- | --- |
@@ -61,7 +61,9 @@ no auction, wishlist, or notification model/endpoint in the codebase.
 | GET | `/api/v1/exhibitions` | ✅ (see §3) |
 | GET | `/api/v1/exhibitions/{slug}` | ✅ (see §3) |
 | *JSON `/api/v1/admin/exhibitions` CRUD* | galleries are managed in the HTML panel only | 🚧 not built |
-| *everything else in PRD §4.3–§4.9* | auctions, orders, wishlist, studio auctions/orders/exhibitions tabs | 🚧 not built |
+| GET | `/api/v1/me/wishlist` | ✅ (see "Wishlist" in §3) |
+| POST/DELETE | `/api/v1/me/wishlist/{artwork_id}` | ✅ (see "Wishlist" in §3) |
+| *everything else in PRD §4.3–§4.9* | auctions, studio auctions/orders/exhibitions tabs | 🚧 not built |
 
 Login is real now: `POST /auth/login` with `{email, password}` returns the same shape as
 `/register` (user + access token + refresh cookie). `GET /auth/me` returns the current user
@@ -1136,10 +1138,24 @@ server does not substitute the full URL, so render
 `sold_price` is the amount to show, and can itself be `null`.
 
 `price`/`sold_price` are **strings**, not JSON numbers, to avoid float precision loss — parse them
-client-side if you need to do math. `auction` is always `null` (no auctions table yet) and
-`in_wishlist` is always `false` (no wishlist yet, and these are unauthenticated endpoints anyway)
-— both real PRD-documented fields kept present-but-inert for forward compatibility rather than
-omitted, so the frontend can build its card component once against the final shape.
+client-side if you need to do math. `auction` is always `null` (no auctions table yet), kept
+present-but-inert so the frontend can build its card component once against the final shape.
+
+`in_wishlist` is `true` when the caller sent a valid `Authorization: Bearer` token and has hearted
+that work, otherwise `false` (always `false` for anonymous callers). It is computed on every card:
+`/artworks`, `/artworks/featured`, `/artworks/{slug}`, an artist's `works`, the artworks of a
+`first_party` exhibition, and `/me/wishlist`. Because the body now depends on who asks, these
+responses carry `Vary: Authorization`, and a response to a request that sent a token also carries
+`Cache-Control: private, no-store`; do not cache them across users. Token handling is unchanged:
+on `/artworks`, `/artworks/{slug}`, `/artists`, `/artists/{slug}`, `/exhibitions/{slug}` a present
+but invalid or expired token is still `401 {"detail": "Not authenticated"}` (refresh and retry);
+`/artworks/featured` has always ignored the header and still answers `200` for any token, with
+`in_wishlist: false` when the token is bad.
+
+**Deactivated users are not public.** A work or artist profile whose user account an admin has
+deactivated is hidden everywhere: `/artists`, `/artworks` (including `q` and `artist_id`),
+`/artworks/featured`, `/artworks/{slug}` (404), `/artists/{slug}` (404), exhibition walls, and
+wishlists. Reactivating the user brings them back.
 
 #### `GET /api/v1/artworks/{slug}`
 
@@ -1267,6 +1283,36 @@ One published gallery. The card fields above plus `description`, `starts_on` and
   authenticated"}` rather than falling back to anonymous: refresh the token and retry.
 - `404` -> `{"detail": "Exhibition not found"}` (unknown slug, or the gallery is not published)
 
+### Wishlist (`/me/wishlist*`, Bearer auth)
+
+Every endpoint needs a valid access token (`401 {"detail": "Not authenticated"}` otherwise) and is
+blocked while `must_change_password` is true (`403 {"detail": "password_change_required"}`). Every
+response carries `Cache-Control: private, no-store`.
+
+- `POST /api/v1/me/wishlist/{artwork_id}` hearts a work. Idempotent: `200` both when it was added
+  and when it was already on the list.
+  ```jsonc
+  // 200
+  { "artwork_id": "uuid", "in_wishlist": true }
+  ```
+  - `404 {"detail": "Artwork not found"}`: unknown id, or not publicly visible (only `published`,
+    `reserved`, `sold` works of an active artist; same rule as the catalogue)
+  - `409 {"detail": "Your wishlist is full"}`: the user already has 500 items and this one is new.
+    Re-adding an item already on the list at the cap is still `200`.
+  - `422` if `artwork_id` is not a UUID
+- `DELETE /api/v1/me/wishlist/{artwork_id}` removes it. Idempotent: `204` with no body whether or
+  not it was on the list, and even if the work has since stopped being public (so a stale heart
+  can always be cleared). Never `404`.
+- `GET /api/v1/me/wishlist?limit=&cursor=` lists the caller's hearted works, newest added first.
+  Same query params, cursor behaviour and card shape as `GET /artworks` (`limit` default 24, max
+  100; bad cursor is `400 {"detail": "Invalid cursor"}`):
+  ```jsonc
+  { "items": [ /* artwork cards, in_wishlist always true */ ], "next_cursor": "opaque-or-null",
+    "teaser": false }
+  ```
+  Works that are no longer publicly visible are left out (they stay on the list and reappear if
+  they become public again). `teaser` is always `false` (kept so the type matches `/artworks`).
+
 ---
 
 ## 4. Priority build plan
@@ -1317,7 +1363,7 @@ for what's actually done and for the Bearer-auth gap above.
 20. `expire_unpaid_orders` job
 
 ### Phase 6 — Everything else
-21. `/me/bids`, `/me/orders`, `/me/wishlist`, `/me/profile`, `/me/notifications`
+21. `/me/bids`, `/me/orders`, `/me/wishlist` ✅ done, `/me/profile`, `/me/notifications`
 22. `/exhibitions` ✅ done (`/testimonials` is done too)
 23. Remaining notification jobs (outbid, ending-soon reminders)
 

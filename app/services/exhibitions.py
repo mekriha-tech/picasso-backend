@@ -6,8 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork
 from app.models.artwork_image import ArtworkImage
+from app.models.user import User
 from app.models.exhibition import Exhibition, ExhibitionArtwork, ViewerKind
-from app.services.catalogue import PUBLIC_STATUSES, artwork_card_dict
+from app.services.catalogue import PUBLIC_STATUSES, artwork_card_dict, wishlisted_ids
 
 
 def _card(ex: Exhibition) -> dict:
@@ -34,7 +35,10 @@ def _dim(value) -> str | None:
 
 
 async def _exhibition_artworks(
-    db: AsyncSession, exhibition_id: uuid.UUID, only_ids: set[uuid.UUID] | None
+    db: AsyncSession,
+    exhibition_id: uuid.UUID,
+    only_ids: set[uuid.UUID] | None,
+    viewer_id: uuid.UUID | None = None,
 ) -> list[dict]:
     query = (
         select(
@@ -43,20 +47,24 @@ async def _exhibition_artworks(
         )
         .join(ExhibitionArtwork, ExhibitionArtwork.artwork_id == Artwork.id)
         .join(ArtistProfile, Artwork.artist_id == ArtistProfile.id)
+        .join(User, User.id == ArtistProfile.user_id)
         .outerjoin(
             ArtworkImage,
             (ArtworkImage.artwork_id == Artwork.id) & ArtworkImage.is_primary.is_(True),
         )
         .where(ExhibitionArtwork.exhibition_id == exhibition_id)
-        .where(Artwork.status.in_(PUBLIC_STATUSES))
+        .where(Artwork.status.in_(PUBLIC_STATUSES), User.is_active.is_(True))
         .order_by(ExhibitionArtwork.wall_position.asc().nullslast(), Artwork.id)
     )
     if only_ids is not None:
         query = query.where(Artwork.id.in_(list(only_ids)))
     items = []
-    for artwork, artist_slug, artist_name, wall_position, image in (await db.execute(query)).all():
+    rows = (await db.execute(query)).all()
+    hearted = await wishlisted_ids(db, viewer_id, [r[0].id for r in rows])
+    for artwork, artist_slug, artist_name, wall_position, image in rows:
         preview = image.preview_url if image is not None else None
         card = artwork_card_dict(artwork, artist_slug, artist_name, preview)
+        card["in_wishlist"] = artwork.id in hearted
         texture = None
         if image is not None:
             texture = preview or image.url
@@ -75,7 +83,10 @@ async def _exhibition_artworks(
 
 
 async def get_published_exhibition(
-    db: AsyncSession, slug: str, only_ids: set[uuid.UUID] | None = None
+    db: AsyncSession,
+    slug: str,
+    only_ids: set[uuid.UUID] | None = None,
+    viewer_id: uuid.UUID | None = None,
 ) -> dict | None:
     ex = (
         await db.execute(
@@ -89,5 +100,5 @@ async def get_published_exhibition(
     if ex.viewer_kind == ViewerKind.vendor_embed.value:
         detail["vr_tour_url"] = ex.vr_tour_url
     else:
-        detail["artworks"] = await _exhibition_artworks(db, ex.id, only_ids)
+        detail["artworks"] = await _exhibition_artworks(db, ex.id, only_ids, viewer_id)
     return detail

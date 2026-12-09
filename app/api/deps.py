@@ -1,7 +1,7 @@
 import uuid
 from dataclasses import dataclass
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -81,6 +81,29 @@ async def get_optional_user(
     if credentials is None:
         return None
     return await get_current_user(request, credentials, db)
+
+
+async def get_viewer_or_none(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> User | None:
+    """The signed-in user, or None for any request that cannot be one (no token, a bad or expired
+    token, a deactivated account, a must-change-password account). Never raises. For public
+    endpoints that have always ignored the Authorization header and only use it to personalise
+    (in_wishlist), so a stale token must not turn them into a 401."""
+    try:
+        return await get_optional_user(request, credentials, db)
+    except HTTPException:
+        return None
+
+
+def vary_on_authorization(request: Request, response: Response) -> None:
+    """For public endpoints whose body depends on who asks (in_wishlist, teaser): tell caches the
+    response varies by Authorization, and never let a shared cache store one sent with a token."""
+    response.headers["Vary"] = "Authorization"
+    if request.headers.get("authorization"):
+        response.headers["Cache-Control"] = "private, no-store"
 
 
 async def get_current_admin_user(
