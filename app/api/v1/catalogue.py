@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_optional_user
+from app.api.deps import get_optional_user, get_viewer_or_none, vary_on_authorization
 from app.db.session import get_db
 from app.models.artwork import ListingType
 from app.models.user import User
@@ -37,7 +37,7 @@ def _login_required() -> HTTPException:
     )
 
 
-@router.get("/artworks", response_model=PaginatedArtworksOut)
+@router.get("/artworks", response_model=PaginatedArtworksOut, dependencies=[Depends(vary_on_authorization)])
 async def list_artworks_route(
     listing_type: ListingType | None = Query(default=None),
     category: str | None = Query(default=None),
@@ -91,6 +91,7 @@ async def list_artworks_route(
             limit=limit,
             cursor=cursor,
             only_ids=only_ids,
+            viewer_id=user.id if user else None,
         )
     except InvalidCursorError:
         raise HTTPException(status_code=400, detail="Invalid cursor")
@@ -102,19 +103,24 @@ async def list_artworks_route(
     }
 
 
-@router.get("/artworks/featured", response_model=FeaturedArtworksOut)
-async def featured_artworks_route(db: AsyncSession = Depends(get_db)):
-    return await catalogue_service.get_featured_artworks(db)
+@router.get("/artworks/featured", response_model=FeaturedArtworksOut, dependencies=[Depends(vary_on_authorization)])
+async def featured_artworks_route(
+    viewer: User | None = Depends(get_viewer_or_none), db: AsyncSession = Depends(get_db)
+):
+    return await catalogue_service.get_featured_artworks(db, viewer.id if viewer else None)
 
 
-@router.get("/artworks/{slug}", response_model=ArtworkDetailOut)
+@router.get("/artworks/{slug}", response_model=ArtworkDetailOut, dependencies=[Depends(vary_on_authorization)])
 async def get_artwork_route(
     slug: str,
     user: User | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
     only_ids = await catalogue_service.get_teaser_artwork_ids(db) if user is None else None
-    artwork = await catalogue_service.get_artwork_by_slug(db, slug, only_ids=only_ids)
+    viewer_id = user.id if user else None
+    artwork = await catalogue_service.get_artwork_by_slug(
+        db, slug, only_ids=only_ids, viewer_id=viewer_id
+    )
     if artwork is None:
         # An anonymous caller asking for a real work outside the teaser is told to log in;
         # a slug that does not exist at all is a plain 404 for everyone.
@@ -125,14 +131,19 @@ async def get_artwork_route(
         # Rule 19, lazily: a reservation past its payment window is released as the work is read,
         # so the page is right even if the expiry job is not running.
         if await orders_service.expire_due_for_artwork(db, uuid.UUID(str(artwork["id"]))):
-            artwork = await catalogue_service.get_artwork_by_slug(db, slug, only_ids=only_ids) or artwork
+            artwork = (
+                await catalogue_service.get_artwork_by_slug(
+                    db, slug, only_ids=only_ids, viewer_id=viewer_id
+                )
+                or artwork
+            )
     if user is not None and artwork.get("status") == "reserved":
         pending = await orders_service.pending_order_id_for(db, user.id, uuid.UUID(str(artwork["id"])))
         artwork = {**artwork, "reserved_by_me": pending is not None, "pending_order_id": pending}
     return artwork
 
 
-@router.get("/artists", response_model=PaginatedArtistsOut)
+@router.get("/artists", response_model=PaginatedArtistsOut, dependencies=[Depends(vary_on_authorization)])
 async def list_artists_route(
     limit: int = Query(default=24, ge=1, le=100),
     cursor: str | None = Query(default=None),
@@ -155,14 +166,16 @@ async def list_artists_route(
     }
 
 
-@router.get("/artists/{slug}", response_model=ArtistDetailOut)
+@router.get("/artists/{slug}", response_model=ArtistDetailOut, dependencies=[Depends(vary_on_authorization)])
 async def get_artist_route(
     slug: str,
     user: User | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
     only_ids = await catalogue_service.get_teaser_artwork_ids(db) if user is None else None
-    artist = await catalogue_service.get_artist_by_slug(db, slug, only_ids=only_ids)
+    artist = await catalogue_service.get_artist_by_slug(
+        db, slug, only_ids=only_ids, viewer_id=user.id if user else None
+    )
     if artist is None:
         raise HTTPException(status_code=404, detail="Artist not found")
     artist["teaser"] = user is None

@@ -8,6 +8,7 @@ from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
 from app.models.user import User
+from app.models.wishlist_item import WishlistItem
 from app.services.artworks import primary_preview_urls
 from app.services.badges import compute_badge
 from app.services.pagination import encode_cursor, decode_cursor
@@ -57,10 +58,49 @@ def artwork_card_dict(
     }
 
 
-async def _artwork_cards(db: AsyncSession, rows) -> list[dict]:
-    """Cards for (artwork, artist slug, artist name) rows, with one preview lookup for all."""
-    previews = await primary_preview_urls(db, [artwork.id for artwork, _, _ in rows])
-    return [artwork_card_dict(a, s, n, previews.get(a.id)) for a, s, n in rows]
+def _public_artworks():
+    """Artworks a visitor may see, with their artist's slug and name. The one visibility rule:
+    published/reserved/sold, and the artist's user account is active (a deactivated user's profile
+    and works disappear from every public surface; reactivating brings them back)."""
+    return (
+        select(Artwork, ArtistProfile.slug, ArtistProfile.display_name)
+        .join(ArtistProfile, Artwork.artist_id == ArtistProfile.id)
+        .join(User, User.id == ArtistProfile.user_id)
+        .where(Artwork.status.in_(PUBLIC_STATUSES), User.is_active.is_(True))
+    )
+
+
+async def is_publicly_visible(db: AsyncSession, artwork_id: uuid.UUID) -> bool:
+    found = await db.execute(_public_artworks().where(Artwork.id == artwork_id).limit(1))
+    return found.first() is not None
+
+
+async def wishlisted_ids(
+    db: AsyncSession, viewer_id: uuid.UUID | None, artwork_ids: list[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Which of these works the viewer has hearted: one query, none for an anonymous viewer."""
+    if viewer_id is None or not artwork_ids:
+        return set()
+    found = await db.execute(
+        select(WishlistItem.artwork_id).where(
+            WishlistItem.user_id == viewer_id, WishlistItem.artwork_id.in_(artwork_ids)
+        )
+    )
+    return set(found.scalars().all())
+
+
+async def _artwork_cards(
+    db: AsyncSession, rows, viewer_id: uuid.UUID | None = None
+) -> list[dict]:
+    """Cards for (artwork, artist slug, artist name, ...) rows, with one preview lookup and one
+    wishlist lookup for all of them."""
+    ids = [r[0].id for r in rows]
+    previews = await primary_preview_urls(db, ids)
+    hearted = await wishlisted_ids(db, viewer_id, ids)
+    cards = [artwork_card_dict(r[0], r[1], r[2], previews.get(r[0].id)) for r in rows]
+    for card, artwork_id in zip(cards, ids):
+        card["in_wishlist"] = artwork_id in hearted
+    return cards
 
 
 async def list_public_artworks(
@@ -76,15 +116,12 @@ async def list_public_artworks(
     limit: int = 24,
     cursor: str | None = None,
     only_ids: set[uuid.UUID] | None = None,
+    viewer_id: uuid.UUID | None = None,
 ) -> tuple[list[dict], str | None]:
     sort_col = SORT_COLUMNS.get(sort, Artwork.published_at)
     descending = sort != "price_asc"
 
-    query = (
-        select(Artwork, ArtistProfile.slug, ArtistProfile.display_name)
-        .join(ArtistProfile, Artwork.artist_id == ArtistProfile.id)
-        .where(Artwork.status.in_(PUBLIC_STATUSES))
-    )
+    query = _public_artworks()
     if only_ids is not None:
         query = query.where(Artwork.id.in_(list(only_ids)))
     if listing_type is not None:
@@ -136,7 +173,7 @@ async def list_public_artworks(
 
     has_more = len(rows) > limit
     rows = rows[:limit]
-    items = await _artwork_cards(db, rows)
+    items = await _artwork_cards(db, rows, viewer_id)
 
     next_cursor = None
     if has_more and rows:
@@ -151,7 +188,7 @@ async def list_public_artworks(
 async def get_teaser_artwork_ids(db: AsyncSession) -> set[uuid.UUID]:
     """The works a logged-out visitor may see anywhere: the newest TEASER_LIMIT overall plus
     the three "featured" per listing type shown on the homepage."""
-    base = select(Artwork.id).where(Artwork.status.in_(PUBLIC_STATUSES))
+    base = _public_artworks().with_only_columns(Artwork.id)
     ids: set[uuid.UUID] = set()
     newest = await db.execute(base.order_by(*_NEWEST_FIRST).limit(TEASER_LIMIT))
     ids.update(row[0] for row in newest.all())
@@ -164,14 +201,12 @@ async def get_teaser_artwork_ids(db: AsyncSession) -> set[uuid.UUID]:
 
 
 async def get_artwork_by_slug(
-    db: AsyncSession, slug: str, only_ids: set[uuid.UUID] | None = None
+    db: AsyncSession,
+    slug: str,
+    only_ids: set[uuid.UUID] | None = None,
+    viewer_id: uuid.UUID | None = None,
 ) -> dict | None:
-    query = (
-        select(Artwork, ArtistProfile.slug, ArtistProfile.display_name)
-        .join(ArtistProfile, Artwork.artist_id == ArtistProfile.id)
-        .where(Artwork.slug == slug)
-        .where(Artwork.status.in_(PUBLIC_STATUSES))
-    )
+    query = _public_artworks().where(Artwork.slug == slug)
     if only_ids is not None:
         query = query.where(Artwork.id.in_(list(only_ids)))
     row = (await db.execute(query)).first()
@@ -193,6 +228,7 @@ async def get_artwork_by_slug(
 
     primary_preview = next((img.preview_url for img in images if img.is_primary), None)
     card = artwork_card_dict(artwork, artist_slug, artist_display_name, primary_preview)
+    card["in_wishlist"] = artwork.id in await wishlisted_ids(db, viewer_id, [artwork.id])
     card.update(
         {
             "description": artwork.description,
@@ -214,19 +250,16 @@ async def get_artwork_by_slug(
     return card
 
 
-async def get_featured_artworks(db: AsyncSession) -> dict:
+async def get_featured_artworks(db: AsyncSession, viewer_id: uuid.UUID | None = None) -> dict:
     rows_by_type = {}
     for lt in (ListingType.sale, ListingType.auction, ListingType.display):
         query = (
-            select(Artwork, ArtistProfile.slug, ArtistProfile.display_name)
-            .join(ArtistProfile, Artwork.artist_id == ArtistProfile.id)
-            .where(Artwork.status.in_(PUBLIC_STATUSES))
-            .where(Artwork.listing_type == lt)
-            .order_by(*_NEWEST_FIRST)
-            .limit(3)
+            _public_artworks().where(Artwork.listing_type == lt).order_by(*_NEWEST_FIRST).limit(3)
         )
         rows_by_type[lt.value] = (await db.execute(query)).all()
-    cards = iter(await _artwork_cards(db, [r for rows in rows_by_type.values() for r in rows]))
+    cards = iter(
+        await _artwork_cards(db, [r for rows in rows_by_type.values() for r in rows], viewer_id)
+    )
     return {lt: [next(cards) for _ in rows] for lt, rows in rows_by_type.items()}
 
 
@@ -253,6 +286,7 @@ async def list_artists(
     query = (
         select(ArtistProfile, User.avatar_url)
         .join(User, User.id == ArtistProfile.user_id)
+        .where(User.is_active.is_(True))
         .where(has_published_artwork)
     )
 
@@ -291,30 +325,28 @@ async def list_artists(
 
 
 async def get_artist_by_slug(
-    db: AsyncSession, slug: str, only_ids: set[uuid.UUID] | None = None
+    db: AsyncSession,
+    slug: str,
+    only_ids: set[uuid.UUID] | None = None,
+    viewer_id: uuid.UUID | None = None,
 ) -> dict | None:
     found = (
         await db.execute(
             select(ArtistProfile, User.avatar_url)
             .join(User, User.id == ArtistProfile.user_id)
             .where(ArtistProfile.slug == slug)
+            .where(User.is_active.is_(True))
         )
     ).first()
     if found is None:
         return None
     artist, avatar_url = found
 
-    works_query = (
-        select(Artwork, ArtistProfile.slug, ArtistProfile.display_name)
-        .join(ArtistProfile, Artwork.artist_id == ArtistProfile.id)
-        .where(Artwork.artist_id == artist.id)
-        .where(Artwork.status.in_(PUBLIC_STATUSES))
-        .order_by(*_NEWEST_FIRST)
-    )
+    works_query = _public_artworks().where(Artwork.artist_id == artist.id).order_by(*_NEWEST_FIRST)
     if only_ids is not None:
         works_query = works_query.where(Artwork.id.in_(list(only_ids)))
     rows = (await db.execute(works_query)).all()
-    works = await _artwork_cards(db, rows)
+    works = await _artwork_cards(db, rows, viewer_id)
 
     card = _artist_card_dict(artist, avatar_url)
     card.update(
@@ -328,3 +360,48 @@ async def get_artist_by_slug(
         }
     )
     return card
+
+
+async def list_wishlist_artworks(
+    db: AsyncSession, user_id: uuid.UUID, *, limit: int, cursor: str | None
+) -> tuple[list[dict], str | None]:
+    """The user's hearted works that are still publicly visible, newest added first (keyset on
+    created_at then artwork id). Works that have gone private are skipped, not deleted."""
+    query = (
+        _public_artworks()
+        .add_columns(WishlistItem.created_at)
+        .join(WishlistItem, WishlistItem.artwork_id == Artwork.id)
+        .where(WishlistItem.user_id == user_id)
+    )
+    if cursor:
+        decoded = decode_cursor(cursor)
+        if decoded is None:
+            raise InvalidCursorError("Invalid cursor")
+        raw_value, cursor_id = decoded
+        try:
+            cursor_value = datetime.fromisoformat(raw_value)
+        except (ValueError, TypeError):
+            raise InvalidCursorError("Invalid cursor")
+        query = query.where(
+            or_(
+                WishlistItem.created_at < cursor_value,
+                and_(WishlistItem.created_at == cursor_value, WishlistItem.artwork_id < cursor_id),
+            )
+        )
+    query = query.order_by(WishlistItem.created_at.desc(), WishlistItem.artwork_id.desc()).limit(
+        limit + 1
+    )
+    rows = (await db.execute(query)).all()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    # Everything here is hearted by definition; skip the membership query.
+    previews = await primary_preview_urls(db, [r[0].id for r in rows])
+    items = []
+    for artwork, artist_slug, artist_name, _ in rows:
+        card = artwork_card_dict(artwork, artist_slug, artist_name, previews.get(artwork.id))
+        card["in_wishlist"] = True
+        items.append(card)
+    next_cursor = None
+    if has_more and rows:
+        next_cursor = encode_cursor(rows[-1][3], rows[-1][0].id)
+    return items, next_cursor

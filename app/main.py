@@ -7,7 +7,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import jobs
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal, engine
-from app.api.v1 import auth, artist_applications, admin, admin_images, catalogue, testimonials, exhibitions, me_artist_profile, studio, orders, webhooks
+from app.api.v1 import auth, artist_applications, admin, admin_images, catalogue, testimonials, exhibitions, me_artist_profile, studio, orders, webhooks, wishlist
 from app.admin_panel.auth import AdminAuthRequired
 from app.admin_panel import login_routes
 from app.admin_panel import application_routes
@@ -67,6 +67,7 @@ app.include_router(
 app.include_router(me_artist_profile.router, prefix=settings.API_V1_PREFIX, tags=["Artist Profile"])
 app.include_router(studio.router, prefix=settings.API_V1_PREFIX, tags=["Artist Studio"])
 app.include_router(orders.router, prefix=settings.API_V1_PREFIX, tags=["Orders"])
+app.include_router(wishlist.router, prefix=settings.API_V1_PREFIX, tags=["Wishlist"])
 app.include_router(webhooks.router, prefix=settings.API_V1_PREFIX, tags=["Webhooks"])
 app.include_router(admin.router, prefix=settings.API_V1_PREFIX, tags=["Admin"])
 app.include_router(admin_images.router, prefix=settings.API_V1_PREFIX, tags=["Admin"])

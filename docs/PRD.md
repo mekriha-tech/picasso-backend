@@ -349,6 +349,8 @@ CREATE TABLE wishlist_items (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, artwork_id)
 );
+-- Built (migration e3c7a9b1d5f2) plus: CREATE INDEX wishlist_items_user_recent
+--   ON wishlist_items (user_id, created_at DESC, artwork_id DESC);
 
 CREATE TABLE exhibitions (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -519,7 +521,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | --- | --- | --- |
 | GET | `/me/bids?tab=active\|won\|lost` | The account "Biddings" tab |
 | GET | `/me/orders` · `/me/orders/{id}` | Orders tab |
-| GET/POST/DELETE | `/me/wishlist` · `/me/wishlist/{artwork_id}` | Wishlist toggle |
+| GET/POST/DELETE | `/me/wishlist` · `/me/wishlist/{artwork_id}` | Wishlist toggle. Built: POST idempotent `200 {artwork_id, in_wishlist}`, DELETE idempotent `204`, GET cursor-paginated newest-added first; 500 items per user (`409 Your wishlist is full`); only publicly visible works can be added (`404 Artwork not found`). `in_wishlist` on every card reflects the signed-in caller. |
 | GET/PATCH | `/me/profile` | Profile tab |
 | GET | `/me/notifications` · POST `/me/notifications/read` | Outbid alerts etc. |
 

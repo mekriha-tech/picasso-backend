@@ -1,4 +1,5 @@
 import uuid
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -143,7 +144,7 @@ def test_anonymous_gets_teaser_subset_and_flag(api):
     assert len(got) == TEASER_LIMIT
     assert got == set(ids[-TEASER_LIMIT:])
 
-    app.dependency_overrides[get_optional_user] = lambda: object()
+    app.dependency_overrides[get_optional_user] = lambda: SimpleNamespace(id=uuid.uuid4())
     full = api.get("/api/v1/exhibitions/f").json()
     assert full["teaser"] is False
     assert {a["id"] for a in full["artworks"]} == set(ids)
@@ -173,7 +174,7 @@ def test_teaser_flag_by_kind_and_login(api):
     artwork(api, ex, 1)
     assert api.get("/api/v1/exhibitions/v").json()["teaser"] is False
     assert api.get("/api/v1/exhibitions/f").json()["teaser"] is True
-    app.dependency_overrides[get_optional_user] = lambda: object()
+    app.dependency_overrides[get_optional_user] = lambda: SimpleNamespace(id=uuid.uuid4())
     assert api.get("/api/v1/exhibitions/v").json()["teaser"] is False
     assert api.get("/api/v1/exhibitions/f").json()["teaser"] is False
 

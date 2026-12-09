@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_optional_user
+from app.api.deps import get_optional_user, vary_on_authorization
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.exhibition import ExhibitionDetailOut, ExhibitionsOut
@@ -22,6 +22,7 @@ async def list_exhibitions_route(db: AsyncSession = Depends(get_db)):
     "/exhibitions/{slug}",
     response_model=ExhibitionDetailOut,
     response_model_exclude_unset=True,
+    dependencies=[Depends(vary_on_authorization)],
 )
 async def get_exhibition_route(
     slug: str,
@@ -29,7 +30,9 @@ async def get_exhibition_route(
     db: AsyncSession = Depends(get_db),
 ):
     only_ids = await catalogue_service.get_teaser_artwork_ids(db) if user is None else None
-    exhibition = await exhibitions_service.get_published_exhibition(db, slug, only_ids=only_ids)
+    exhibition = await exhibitions_service.get_published_exhibition(
+        db, slug, only_ids=only_ids, viewer_id=user.id if user else None
+    )
     if exhibition is None:
         raise HTTPException(status_code=404, detail="Exhibition not found")
     # The teaser only applies to first-party galleries; vendor galleries are never limited.
