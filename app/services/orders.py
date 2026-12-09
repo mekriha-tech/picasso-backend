@@ -610,8 +610,15 @@ async def confirm_payment(
 
 # ---- admin-facing state changes (PR B wraps these in the panel and audit logs them) ----
 
-async def cancel_pending_order(db: AsyncSession, order_id: uuid.UUID) -> Order:
-    """Cancel an order awaiting payment and release the artwork. Commits."""
+ACTION_ORDER_CANCELLED = "order_cancelled"
+ACTION_ORDER_FULFILLED = "order_fulfilled"
+
+
+async def cancel_pending_order(
+    db: AsyncSession, order_id: uuid.UUID, actor: User | None = None
+) -> Order:
+    """Cancel an order awaiting payment and release the artwork. With an `actor` (the admin
+    panel) an audit row is written in the same transaction. Commits."""
     graph = await lock_order_graph(db, order_id)
     if graph is None:
         raise OrderError(404, ORDER_NOT_FOUND)
@@ -620,21 +627,28 @@ async def cancel_pending_order(db: AsyncSession, order_id: uuid.UUID) -> Order:
         await db.rollback()
         raise OrderError(409, NOT_CANCELLABLE)
     _cancel(order, artwork)
+    if actor is not None:
+        await artworks_service.add_audit(db, actor, artwork, ACTION_ORDER_CANCELLED)
     await db.commit()
     return order
 
 
-async def fulfil_order(db: AsyncSession, order_id: uuid.UUID, now: datetime | None = None) -> Order:
-    """paid -> fulfilled. Commits."""
+async def fulfil_order(
+    db: AsyncSession, order_id: uuid.UUID, now: datetime | None = None, actor: User | None = None
+) -> Order:
+    """paid -> fulfilled. With an `actor` an audit row is written in the same transaction.
+    Commits."""
     graph = await lock_order_graph(db, order_id)
     if graph is None:
         raise OrderError(404, ORDER_NOT_FOUND)
-    _, order, _ = graph
+    artwork, order, _ = graph
     if order.status != OrderStatus.paid:
         await db.rollback()
         raise OrderError(409, NOT_FULFILLABLE)
     order.status = OrderStatus.fulfilled
     order.fulfilled_at = now or utcnow()
+    if actor is not None:
+        await artworks_service.add_audit(db, actor, artwork, ACTION_ORDER_FULFILLED)
     await db.commit()
     return order
 

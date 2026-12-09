@@ -955,6 +955,37 @@ from the JSON API above:
     `sold_price` with any other status is refused the same way (nothing changes; the flash says to
     open the artwork and set listing type sale plus a price). It never sets a sale price. The
     edit form shows a hint under Price for display listings. See "Sold artworks".
+  - **Orders** (issue #73; linked from every page, the nav shows a badge with the number of orders
+    needing attention: paid and not yet shipped, plus those needing a refund):
+    - `GET /admin/orders` (`?status=all|pending_payment|paid|fulfilled|cancelled|refunded|needs_refund`,
+      `?page=`; an unknown status is no filter) - newest first, 25 per page: order number, date,
+      artwork (link), artist name and email (to pay), ship-to name, phone and full address, buyer
+      account name and email, amount, status, Razorpay payment id. `needs_refund` also lists payment
+      events that matched no order.
+    - `GET /admin/orders/{id}` - buyer, full address, artwork and artist, amount, payment status
+      and Razorpay ids, a timeline, the order's `payment_events` (anomalies highlighted) and the
+      admin actions taken. Unknown id redirects to the list with an error.
+    - `GET /admin/orders/export.csv` (`?status=` as above, all pages) - `text/csv`, UTF-8 with a BOM,
+      `attachment; filename="orders-<status>-<yyyymmdd>.csv"`. Columns: Order number, Date (ISO 8601
+      UTC), Artwork, Artist, Buyer name (the ship-to name), Buyer email (account), Phone, Shipping
+      address (one line), Amount (plain string, two decimals), Currency, Status, Razorpay payment
+      id. Text cells starting with `=` `+` `-` `@` tab CR or LF get a leading `'` (formula
+      injection); a plain `+digits` phone is left as is.
+    - `GET /admin/orders/{id}/confirm/fulfil|cancel` then `POST /admin/orders/{id}/fulfil` (paid ->
+      fulfilled) and `POST /admin/orders/{id}/cancel` (pending_payment -> cancelled, artwork back to
+      `published`). CSRF required (`403` without). Both call `services.orders.fulfil_order` /
+      `cancel_pending_order`, and write `admin_audit_log` (`order_fulfilled` / `order_cancelled`,
+      with the artwork id; the target is the artist). A wrong state redirects back to the order with
+      the error (`Only a paid order can be marked fulfilled`, `Only an order awaiting payment can be
+      cancelled`); nothing changes.
+    - **Paid, needs refund:** an order is flagged when it is `cancelled` with a `captured` payment, or
+      has a `payment_events` anomaly (amount or currency mismatch, duplicate capture) and is not
+      refunded. Refund it in the Razorpay dashboard; the `refund.processed` webhook then sets it
+      refunded and it leaves the `needs_refund` view. There is no refund button and no way to dismiss
+      an anomaly.
+    - A reserved artwork whose order is still awaiting payment cannot have its status changed by
+      hand (panel or `PATCH /api/v1/admin/artworks/{id}`, which answers `409`): cancel the order
+      first.
   - `POST /admin/artworks/{id}/images` (multi-file `files`), `POST .../images/{image_id}/delete`,
     `.../primary`, `.../move` (`direction=up|down`) - same service as the JSON image endpoints.
     Deleting the last image of a published/reserved/sold artwork is refused.
