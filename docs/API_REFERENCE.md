@@ -200,6 +200,9 @@ Requires `Authorization: Bearer <access_token>`.
   `artist_status` is one of `none` / `pending` / `approved` / `rejected` (see the artist
   application flow below). `artist_profile_id` is the caller's artist profile UUID, or `null` when
   they have none. Gate artist screens on `artist_status == "approved"` and `artist_profile_id != null`.
+  Both are read from the database on every call, so after an admin approves an application the very
+  next `GET /auth/me` returns `approved` and the new profile id with the same access token: no
+  re-login or refresh needed. Re-fetch `/auth/me` (e.g. on app focus or a "check status" action).
 - `401` → `{"detail": "Not authenticated"}` (missing/invalid/expired token)
 
 ### `POST /api/v1/auth/refresh`
@@ -694,7 +697,9 @@ works.
   ```jsonc
   {
     "id": "uuid", "status": "draft",
-    "full_name": "string", "location": "string", "primary_medium": "string",
+    "full_name": "string", "phone": "+919876543210",
+    "contact_email": "collector@example.com",
+    "location": null, "primary_medium": null,
     "years_practising": 5, "website_url": null, "instagram": null, "statement": null,
     "submitted_at": null, "reviewed_at": null, "rejection_reason": null,
     "works": [
@@ -705,9 +710,14 @@ works.
   ```
 - `404` → `{"detail": "No application yet"}`
 
+`phone` is `null` only on applications filed before it existed. `contact_email` is the address
+given, or the account email when none was given. `location` and `primary_medium` are `null` when
+the applicant left them out (previously always strings). `works` holds 0 to 2 items (older
+applications may hold 3).
+
 ⚠️ **Deliberate PRD deviation:** the PRD reads as though every user should have an implicit draft
 application from day one. This implementation does **not** auto-create an empty draft row on
-first `GET` — `full_name`, `location`, and `primary_medium` are `NOT NULL` columns on
+first `GET` — `full_name` is a `NOT NULL` column on
 `artist_applications`, so an empty draft can't exist without dummy placeholder values. Instead,
 `GET /me/artist-application` 404s until the applicant's first successful `POST`, which creates
 the row with real data. Frontend should treat 404 here as "show the empty application form", not
@@ -717,44 +727,50 @@ as an error state.
 
 Upserts the caller's draft (create-or-update). Body is `ArtistApplicationIn`:
 ```jsonc
-{ "full_name": "string", "location": "string", "primary_medium": "string",
-  "years_practising": 5, "website_url": null, "instagram": null, "statement": null }
+{ "full_name": "string", "phone": "98765 43210", "contact_email": null,
+  "location": null, "primary_medium": null,
+  "years_practising": null, "website_url": null, "instagram": null, "statement": null }
 ```
+Only `full_name` is required to save a draft; `phone` is required to **submit**. `phone` accepts an
+Indian mobile with or without `+91` / `91` / `0` prefix, spaces, dashes or brackets and is stored
+and returned as `+91XXXXXXXXXX`. `contact_email` is optional (defaults to the account email).
+Blank strings count as not given. Invalid values return FastAPI's standard `422`
+(`{"detail": [{"loc": ["body", "phone"], "msg": "Value error, Enter a valid 10-digit mobile number", ...}]}`;
+`msg` for email: `Value error, Enter a valid email address`).
 - `200` → `ArtistApplicationOut` (see shape above)
 - `409` → `{"detail": "Cannot edit an application after it's been submitted."}` — only a `draft`
   can be upserted.
 
 #### `PUT /api/v1/me/artist-application/works/{slot}`
 
-`slot` must be `0`, `1`, or `2` (exactly three work slots). Body is `ApplicationWorkIn`:
+`slot` must be `0` or `1` (at most two works, `MAX_APPLICATION_WORKS`). Body is `ApplicationWorkIn`:
 ```jsonc
 { "title": "string", "image_url": "https://...", "year": 2024, "medium": "string",
   "dimensions": "string" }
 ```
 - `200` → `ApplicationWorkOut`
-- `422` → `{"detail": "slot must be 0, 1, or 2"}`
+- `422` → `{"detail": "slot must be 0 or 1"}`
 - `404` → `{"detail": "No application yet"}` (no open application to attach the work to)
 - `409` → `{"detail": "Cannot edit an application after it's been submitted."}`
 
 #### `DELETE /api/v1/me/artist-application/works/{slot}`
 
-Clears one work slot on the draft.
+Clears one work slot on the draft. Accepts `0`, `1` or `2` (`2` only so an old three-work draft can be trimmed; otherwise `422 {"detail": "slot must be 0, 1 or 2"}`).
 - `204` → no body
 - `422` / `404` / `409` → same conditions as `PUT`, above.
 
 #### `POST /api/v1/me/artist-application/submit`
 
-Submits the open application for admin review. Requires exactly three works and
-`full_name`/`primary_medium`/`location` to be filled in (they always are once a `POST` has
-succeeded, but the check is defensive).
+Submits the open application for admin review. Works are optional (0 to 2); `full_name` and
+`phone` must be present.
 - `200` → `ArtistApplicationOut` with `status: "submitted"`
 - `404` → `{"detail": "No application yet"}`
 - `409` → `{"detail": "This application has already been submitted."}`
 - `422` → field-keyed validation errors, e.g.
   ```jsonc
   { "detail": {
-      "works": ["Submit three works…"],
-      "primary_medium": ["Tell us your primary medium."]
+      "works": ["You can add up to 2 works."],
+      "phone": ["Tell us your phone number."]
   } }
   ```
   Two whole-application (not field-specific) errors use the `non_field_errors` key instead of a
@@ -778,8 +794,8 @@ of `/api/v1`, never the session cookie.
 `status` is optional; when given it must be one of `draft`, `submitted`, `under_review`,
 `approved`, `rejected` — an invalid value is rejected by FastAPI/Pydantic before it reaches the
 database.
-- `200` → `list[ArtistApplicationAdminOut]` (same shape as `ArtistApplicationOut` plus `user_id`
-  and `applicant_email`)
+- `200` → `list[ArtistApplicationAdminOut]` (same shape as `ArtistApplicationOut`, including `phone` and `contact_email`, plus `user_id`
+  and `applicant_email` (the account email))
 - `422` → FastAPI's standard query-validation error body if `status` isn't a recognised value.
 
 #### `POST /api/v1/admin/applications/{id}/claim`
@@ -791,14 +807,13 @@ Moves a `submitted` application to `under_review` and records the claiming admin
 
 #### `POST /api/v1/admin/applications/{id}/approve`
 
-Approves a `submitted` or `under_review` application: creates the `artist_profiles` row and three
-`draft` `artworks` rows (one per submitted work), and flips the user's `artist_status` to
+Approves a `submitted` or `under_review` application: creates the `artist_profiles` row and one
+`draft` `artworks` row per attached work (none, one or two; three for an old application), and flips the user's `artist_status` to
 `approved`.
 - `200` → `ArtistApplicationAdminOut` with `status: "approved"`
 - `404` → `{"detail": "Application not found"}`
 - `409` → one of:
   - `{"detail": "Only a submitted or under-review application can be approved."}`
-  - `{"detail": "Application no longer has exactly three works."}`
   - `{"detail": "This application (or applicant) was already approved."}` — guards the race where
     two admins approve the same application (or the applicant is otherwise already an approved
     artist) concurrently; the second commit hits a DB conflict and is turned into this 409 instead
@@ -920,7 +935,8 @@ from the JSON API above:
   - `GET /admin/applications` (optional `?status=`) — list view; an unrecognised `status` value
     is treated as "no filter" rather than erroring, since this is a human-editable URL bar, not a
     JSON API.
-  - `GET /admin/applications/{id}` — detail view with approve/reject actions.
+  - `GET /admin/applications/{id}` — detail view with phone, contact email, account email, location, medium, note and the attached images, with approve/reject actions. A profile created without a medium gets `Mixed media`.
+  - `GET /admin/applications/count` — `{"count": n}` (submitted + under_review); the nav script uses it for the waiting badge.
   - `POST /admin/applications/{id}/approve` / `/reject` — same underlying service calls as the
     JSON routes; on a conflict (e.g. another admin already approved/rejected it), redirects back
     to the page with `?error=<message>` instead of silently succeeding.

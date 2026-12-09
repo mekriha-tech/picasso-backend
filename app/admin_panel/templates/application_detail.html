@@ -4,9 +4,11 @@
   <nav><a href="/admin/applications">&larr; Back to applications</a></nav>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <h1>{{ application.full_name }}</h1>
-  <p><strong>Email:</strong> {{ applicant_email }}</p>
-  <p><strong>Location:</strong> {{ application.location }}</p>
-  <p><strong>Primary medium:</strong> {{ application.primary_medium }}</p>
+  <p><strong>Phone:</strong> {{ application.phone or "— (older application, no phone given)" }}</p>
+  <p><strong>Contact email:</strong> {{ application.contact_email or "—" }}</p>
+  <p><strong>Account email:</strong> {{ applicant_email }}</p>
+  <p><strong>Location:</strong> {{ application.location or "—" }}</p>
+  <p><strong>Primary medium:</strong> {{ application.primary_medium or "— (profile will be created as &ldquo;" ~ default_medium ~ "&rdquo;)" }}</p>
   <p><strong>Years practising:</strong> {{ application.years_practising or "—" }}</p>
   <p><strong>Statement:</strong> {{ application.statement or "—" }}</p>
   <p><strong>Status:</strong> <span class="badge">{{ application.status.value }}</span></p>
@@ -15,19 +17,23 @@
   {% endif %}
 
   <h2>Submitted works</h2>
-  <table>
-    <tr><th>#</th><th>Title</th><th>Year</th><th>Medium</th><th>Dimensions</th><th>Image</th></tr>
+  {% if works %}
+  <div class="grid">
     {% for work in works %}
-      <tr>
-        <td>{{ work.slot_index + 1 }}</td>
-        <td>{{ work.title }}</td>
-        <td>{{ work.year or "—" }}</td>
-        <td>{{ work.medium or "—" }}</td>
-        <td>{{ work.dimensions or "—" }}</td>
-        <td><a href="{{ work.image_url }}" target="_blank">view</a></td>
-      </tr>
+      <div class="card">
+        {% if work.image_url.startswith(("http://", "https://")) %}
+          <a href="{{ work.image_url }}" target="_blank" rel="noopener"><img src="{{ work.image_url }}" alt="{{ work.title }}"></a>
+        {% else %}
+          <p class="error">Image link not shown (not an http(s) URL).</p>
+        {% endif %}
+        <strong>{{ work.slot_index + 1 }}. {{ work.title }}</strong><br>
+        {{ work.year or "—" }} &middot; {{ work.medium or "—" }} &middot; {{ work.dimensions or "—" }}
+      </div>
     {% endfor %}
-  </table>
+  </div>
+  {% else %}
+    <p>No works attached. Approval will create the artist profile only.</p>
+  {% endif %}
 
   {% if application.status.value in ("submitted", "under_review") %}
     <h2>Decision</h2>

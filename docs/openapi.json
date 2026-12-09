@@ -128,6 +128,17 @@
             "title": "Applicant Email",
             "type": "string"
           },
+          "contact_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Email"
+          },
           "full_name": {
             "title": "Full Name",
             "type": "string"
@@ -149,12 +160,37 @@
             "title": "Instagram"
           },
           "location": {
-            "title": "Location",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           },
           "primary_medium": {
-            "title": "Primary Medium",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Medium"
           },
           "rejection_reason": {
             "anyOf": [
@@ -245,6 +281,8 @@
           "id",
           "status",
           "full_name",
+          "phone",
+          "contact_email",
           "location",
           "primary_medium",
           "years_practising",
@@ -263,6 +301,17 @@
       },
       "ArtistApplicationIn": {
         "properties": {
+          "contact_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Email"
+          },
           "full_name": {
             "title": "Full Name",
             "type": "string"
@@ -279,12 +328,37 @@
             "title": "Instagram"
           },
           "location": {
-            "title": "Location",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           },
           "primary_medium": {
-            "title": "Primary Medium",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Medium"
           },
           "statement": {
             "anyOf": [
@@ -321,15 +395,24 @@
           }
         },
         "required": [
-          "full_name",
-          "location",
-          "primary_medium"
+          "full_name"
         ],
         "title": "ArtistApplicationIn",
         "type": "object"
       },
       "ArtistApplicationOut": {
         "properties": {
+          "contact_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Email"
+          },
           "full_name": {
             "title": "Full Name",
             "type": "string"
@@ -351,12 +434,37 @@
             "title": "Instagram"
           },
           "location": {
-            "title": "Location",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           },
           "primary_medium": {
-            "title": "Primary Medium",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Medium"
           },
           "rejection_reason": {
             "anyOf": [
@@ -442,6 +550,8 @@
           "id",
           "status",
           "full_name",
+          "phone",
+          "contact_email",
           "location",
           "primary_medium",
           "years_practising",

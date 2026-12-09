@@ -41,6 +41,15 @@ async def applications_list(
     )
 
 
+@router.get("/applications/count")
+async def applications_waiting_count(
+    admin: User = Depends(get_session_admin_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Feeds the nav badge. Declared before /applications/{application_id}."""
+    return {"count": await applications_service.count_waiting_applications(db)}
+
+
 @router.get("/applications/{application_id}")
 async def application_detail(
     request: Request,
@@ -62,6 +71,7 @@ async def application_detail(
             "application": application,
             "works": works,
             "applicant_email": applicant_email,
+            "default_medium": applications_service.DEFAULT_PRIMARY_MEDIUM,
             "error": error,
         },
     )

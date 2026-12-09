@@ -1,6 +1,12 @@
 import uuid
 from datetime import datetime
-from pydantic import BaseModel
+import re
+
+from pydantic import BaseModel, field_validator
+
+from app.services.phone import normalize_indian_mobile
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class ApplicationWorkIn(BaseModel):
@@ -22,20 +28,49 @@ class ApplicationWorkOut(BaseModel):
 
 class ArtistApplicationIn(BaseModel):
     full_name: str
-    location: str
-    primary_medium: str
+    phone: str | None = None  # required to submit; validated and normalised to +91XXXXXXXXXX here
+    contact_email: str | None = None  # defaults to the account email
+    location: str | None = None
+    primary_medium: str | None = None
     years_practising: int | None = None
     website_url: str | None = None
     instagram: str | None = None
     statement: str | None = None
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def _full_name(cls, v):
+        return " ".join(v.split()) if isinstance(v, str) else v
+
+    @field_validator("location", "primary_medium", "phone", "contact_email", mode="before")
+    @classmethod
+    def _blank_is_none(cls, v):
+        if isinstance(v, str):
+            v = v.strip()
+            return v or None
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v):
+        return normalize_indian_mobile(v) if v is not None else None
+
+    @field_validator("contact_email")
+    @classmethod
+    def _contact_email(cls, v):
+        if v is not None and (len(v) > 254 or not _EMAIL_RE.match(v)):
+            raise ValueError("Enter a valid email address")
+        return v
 
 
 class ArtistApplicationOut(BaseModel):
     id: uuid.UUID
     status: str
     full_name: str
-    location: str
-    primary_medium: str
+    phone: str | None
+    contact_email: str | None
+    location: str | None
+    primary_medium: str | None
     years_practising: int | None
     website_url: str | None
     instagram: str | None
