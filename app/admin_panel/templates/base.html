@@ -26,5 +26,20 @@
 </head>
 <body>
   {% block body %}{% endblock %}
+  <script>
+    // Progressive enhancement: the "amount paid" box is only relevant for status "sold".
+    // Without JS it stays visible; the server rejects a value sent with any other status.
+    document.querySelectorAll('form select[name="new_status"]').forEach(function (select) {
+      var box = select.form.querySelector('input[name="sold_price"]');
+      if (!box) return;
+      function sync() {
+        var sold = select.value === "sold";
+        box.hidden = !sold;
+        if (!sold) box.value = "";
+      }
+      select.addEventListener("change", sync);
+      sync();
+    });
+  </script>
 </body>
 </html>

@@ -168,11 +168,12 @@ def test_invalid_sale_price_changes_nothing(shop, bad):
     assert (a.status, listing(a), sale(a)) == (ArtworkStatus.published, FOR_SALE, NOT_SOLD)
 
 
-def test_sale_price_is_ignored_for_other_statuses(shop):
+def test_amount_paid_with_other_statuses_is_rejected(shop):
     aid = shop.work()
-    shop.panel_status(aid, "unlisted", sold_price="abc")
+    location = shop.panel_status(aid, "unlisted", sold_price="abc")
+    assert "error=The%20amount%20paid%20applies%20to%20sold%20works%20only" in location
     a = shop.row(aid)
-    assert (a.status, sale(a)) == (ArtworkStatus.unlisted, NOT_SOLD)
+    assert (a.status, sale(a)) == (ArtworkStatus.published, NOT_SOLD)
 
 
 def test_marking_sold_again_keeps_the_sale(shop):

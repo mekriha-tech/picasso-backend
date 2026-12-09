@@ -61,6 +61,7 @@
     <label>Price (INR; only for items listed for sale)
       <input type="text" inputmode="decimal" name="price" value="{{ values.price }}">
       {% if errors.price %}<span class="field-error">{{ errors.price }}</span>{% endif %}
+      {% if values.listing_type == "display" %}<small class="hint">To put this work up for sale, choose listing type: sale and enter a price.</small>{% endif %}
     </label>
     <label>Description (the "Story" tab)
       <textarea name="description" rows="6">{{ values.description }}</textarea>
@@ -80,7 +81,7 @@
     {% if artwork.sold %}
       <p>Sale price: {% if artwork.sold_price is not none %}INR {{ artwork.sold_price }}{% else %}not recorded{% endif %}{% if artwork.sold_at %}, on {{ artwork.sold_at.strftime("%d %b %Y") }}{% endif %}.</p>
     {% endif %}
-    <p><small>The sale price is used only with status "sold"; leave it empty to use the listed price.
+    <p><small>The amount paid is used only with status "sold"; leave it empty to use the listed price.
       Visitors can see it. Moving a sold work to another status undoes the sale and brings back its
       earlier listing and price.</small></p>
     <form class="inline" method="post" action="/admin/artworks/{{ artwork.id }}/status?next=edit">
@@ -90,7 +91,7 @@
           <option value="{{ s }}" {% if artwork.status.value == s %}selected{% endif %}>{{ s }}</option>
         {% endfor %}
       </select>
-      <input type="text" inputmode="decimal" name="sold_price" placeholder="Sale price (INR)">
+      <input type="text" inputmode="decimal" name="sold_price" placeholder="Amount paid (INR)" aria-label="Amount paid (INR), only when marking sold" title="Amount actually paid. Only used when marking the work sold. This does not set a price for sale.">
       <button type="submit">Update status</button>
     </form>
 
