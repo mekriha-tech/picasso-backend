@@ -844,8 +844,11 @@ from the JSON API above:
     reserved or sold artworks must keep title, year and medium (rule 10). Sold artworks cannot
     change listing type or price.
   - `POST /admin/artworks/{id}/status` (`new_status`, optional `sold_price`; list and edit pages) -
-    `sold_price` is read only with `new_status=sold`: a positive amount with at most 2 decimals,
-    otherwise nothing changes and the error is shown. See "Sold artworks".
+    `sold_price` (labelled "Amount paid (INR)") is read only with `new_status=sold`: a positive
+    amount with at most 2 decimals, otherwise nothing changes and the error is shown. A non-empty
+    `sold_price` with any other status is refused the same way (nothing changes; the flash says to
+    open the artwork and set listing type sale plus a price). It never sets a sale price. The
+    edit form shows a hint under Price for display listings. See "Sold artworks".
   - `POST /admin/artworks/{id}/images` (multi-file `files`), `POST .../images/{image_id}/delete`,
     `.../primary`, `.../move` (`direction=up|down`) - same service as the JSON image endpoints.
     Deleting the last image of a published/reserved/sold artwork is refused.

@@ -33,7 +33,7 @@
                 <option value="{{ s }}" {% if artwork.status.value == s %}selected{% endif %}>{{ s }}</option>
               {% endfor %}
             </select>
-            <input type="text" inputmode="decimal" name="sold_price" size="14" placeholder="Sale price (INR)" title="Only with status sold. Empty uses the listed price. Visitors can see it.">
+            <input type="text" inputmode="decimal" name="sold_price" size="14" placeholder="Amount paid (INR)" aria-label="Amount paid (INR), only when marking sold" title="Amount actually paid. Only used when marking the work sold; empty uses the listed price. Visitors can see it. This does not set a price for sale.">
             <button type="submit">Update</button>
           </form>
         </td>

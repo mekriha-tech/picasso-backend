@@ -41,6 +41,10 @@ IMAGE_USER_ERRORS = (
     image_processing.ImageTooLargeError,
     StorageError,
 )
+AMOUNT_PAID_SOLD_ONLY = (
+    "The amount paid applies to sold works only, so nothing was changed. To list a work for "
+    "sale, open the artwork, set listing type to sale and enter a price."
+)
 STORAGE_NOT_CONFIGURED = "Image storage is not configured on this server."
 
 
@@ -252,6 +256,10 @@ async def update_artwork_status_form(
     db: AsyncSession = Depends(get_db),
 ):
     back = _edit_url(artwork_id) if next == "edit" else "/admin/artworks"
+    if sold_price.strip() and new_status != ArtworkStatus.sold.value:
+        # Not a silent no-op (issue: owner typed a price with status "published" and nothing
+        # happened). Nothing is changed.
+        return _redirect(back, error=AMOUNT_PAID_SOLD_ONLY)
     artwork = await artworks_service.get_artwork_by_id(db, artwork_id)
     if artwork is not None:
         try:
