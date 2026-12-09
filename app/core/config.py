@@ -33,6 +33,17 @@ class Settings(BaseSettings):
     # Unset: POST /auth/google answers 503 and everything else works.
     GOOGLE_CLIENT_ID: str | None = None
 
+    # Razorpay (fixed-price checkout). All optional: with the key pair unset, POST
+    # /artworks/{id}/purchase answers 503 and reserves nothing; with the webhook secret unset the
+    # webhook answers 503. The key id is returned to the frontend with each purchase, so it needs
+    # no variable of its own. Never log or commit any of these.
+    RAZORPAY_KEY_ID: str | None = None
+    RAZORPAY_KEY_SECRET: str | None = None
+    RAZORPAY_WEBHOOK_SECRET: str | None = None
+
+    # Runs the expire_unpaid_orders job in-process (see app/jobs.py). Safe with several instances.
+    SCHEDULER_ENABLED: bool = True
+
     # Artwork image storage. Everything here is optional: the app boots with none of it set and
     # the image upload endpoints answer 503. STORAGE_BACKEND picks the provider for NEW uploads;
     # unset means "whichever provider is fully configured". A typo fails at startup on purpose.

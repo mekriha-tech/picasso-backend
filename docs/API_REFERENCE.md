@@ -18,8 +18,8 @@ Status legend: ✅ implemented & deployed · 🚧 not built yet · ⚠️ implem
 
 Auth (including login), the artist-application submission flow, the admin approval flow
 (JSON + an HTML admin panel), and the public catalogue (artworks + artists browsing) all exist
-and are deployed, as are the public VR galleries (`/exhibitions`). There is still no auction, order,
-wishlist, or notification model/endpoint in the codebase.
+and are deployed, as are the public VR galleries (`/exhibitions`). Fixed-price checkout (orders, Razorpay) is built (see "Checkout and orders" in section 3). There is still
+no auction, wishlist, or notification model/endpoint in the codebase.
 
 | Method | Path | Status |
 | --- | --- | --- |
@@ -338,6 +338,112 @@ Requires `Authorization: Bearer <access_token>`. Revokes one of the caller's own
   registered); acceptable for v1 per how it's being used, flagging so it's a conscious choice.
 
 ---
+
+### Checkout and orders (issue #72, Razorpay)
+
+Fixed-price purchase of a published `sale` artwork. Payment is Razorpay Checkout; the owner ships
+and pays artists by hand (no commission, no splits). Errors are `{"detail": "<message>"}` and every
+`detail` below is plain user-facing copy, safe to show verbatim.
+
+**Order statuses** (PRD 3.7 names): `pending_payment` (awaiting payment, artwork reserved for 30
+minutes), `paid`, `fulfilled` (shipped), `cancelled` (expired or cancelled by an admin; the artwork
+is released), `refunded`. Payment status (`payment_status`): `created`, `authorized`, `captured`,
+`failed`, `refunded`.
+
+#### `POST /api/v1/artworks/{id}/purchase` (Bearer)
+
+```json
+{ "shipping_name": "Asha Rao", "shipping_phone": "98765 43210",
+  "shipping_address": { "line1": "12 MG Road", "line2": "Flat 4", "city": "Pune",
+                        "state": "Maharashtra", "pincode": "411001", "country": "IN" } }
+```
+`line2` and `country` optional (country is `IN` only). `shipping_phone`: an Indian mobile, with or
+without `+91`/`91`/`0`, spaces or dashes; stored and returned as `+91XXXXXXXXXX`. `pincode`: 6 digits.
+Invalid input: `422` (FastAPI shape).
+
+`201` (new order) or `200` (this buyer already has a pending order for the work: the same order and
+the same Razorpay order come back, the address is updated):
+```json
+{ "order": { "id": "...", "order_number": "CNV-2026-7K3QX9HM", "status": "pending_payment",
+    "source": "direct", "amount": "16000.10", "currency": "INR",
+    "artwork": { "id": "...", "slug": "niyantran", "title": "Niyantran",
+                 "primary_image_url": "...", "artist_name": "Elena Frost",
+                 "artist": { "display_name": "Elena Frost" } },
+    "shipping_name": "Asha Rao", "shipping_phone": "+919876543210",
+    "shipping_address": { "line1": "12 MG Road", "line2": "Flat 4", "city": "Pune",
+                          "state": "Maharashtra", "pincode": "411001", "country": "IN" },
+    "payment_status": "created", "payment_due_at": "2026-12-09T10:30:00Z",
+    "paid_at": null, "fulfilled_at": null, "created_at": "2026-12-09T10:00:00Z" },
+  "razorpay": { "key_id": "rzp_test_xxx", "order_id": "order_abc", "amount": 1600010, "currency": "INR" } }
+```
+`razorpay.amount` is an **integer in paise**, as Razorpay Checkout takes it (`order.amount` is the
+rupee string). Open Checkout with `key`, `order_id`, `amount`, `currency`; on success send the three
+values it returns to `/orders/{id}/pay`.
+
+Errors: `401`; `403` `password_change_required`; `403` `You can't buy your own artwork`; `404`
+`Artwork not found` (draft, unlisted, removed, deleted, unknown); `409` `This artwork is no longer
+available` (reserved by someone else, sold, or lost a race); `409` `This artwork is not for sale at a
+fixed price` (display or auction); `503` `Payments are not available yet` (Razorpay keys not set; nothing
+is reserved); `503` `Payments are temporarily unavailable. Please try again in a moment.` and `502`
+`The payment could not be started. Please try again.` (Razorpay down or refused; the reservation is
+released, nothing is left held).
+
+#### `POST /api/v1/orders/{id}/pay` (Bearer, the buyer only)
+
+```json
+{ "razorpay_payment_id": "pay_abc", "razorpay_order_id": "order_abc", "razorpay_signature": "<hex>" }
+```
+`200 {"order": {...}, "state": "paid"}`: done (also when called again). `202 {"order": {...}, "state":
+"pending"}`: Razorpay could not be asked, or the payment is authorized but not captured yet; the
+order stays `pending_payment` and the webhook finishes it, so show "payment processing" and poll
+`GET /me/orders/{id}`. Errors: `404` `Order not found` (also another user's order); `400` `The payment
+details do not match this order`, `400` `Payment verification failed` (bad signature), `400` `The payment
+was not completed`; `409` `Your payment was received, but this order had expired and the artwork is no
+longer available. We will refund you.`; `503` `Payments are not available yet`.
+
+#### `GET /api/v1/me/orders?limit=&cursor=` and `GET /api/v1/me/orders/{id}` (Bearer)
+
+`{"items": [Order...], "next_cursor": null}` (newest first) and one `Order` (shape above, including
+shipping details and `payment_status`; never provider ids or secrets). Another user's order is `404`.
+Reading orders also releases any of the caller's expired pending orders.
+
+#### `GET /api/v1/studio/orders?limit=&cursor=` (approved artists)
+
+Completed sales of the artist's works only (`paid`, `fulfilled`, `refunded`; not unpaid or cancelled).
+**No buyer name, phone, email or address** (the owner ships):
+```json
+{ "items": [ { "order_number": "CNV-2026-7K3QX9HM", "status": "paid", "amount": "16000.10",
+    "currency": "INR", "artwork": { "id": "...", "slug": "niyantran", "title": "Niyantran",
+    "primary_image_url": "..." }, "created_at": "...", "paid_at": "...", "fulfilled_at": null } ],
+  "next_cursor": null }
+```
+
+#### Artwork page additions (`GET /api/v1/artworks/{slug}`)
+
+Two additive fields: `reserved_by_me` (bool) and `pending_order_id` (uuid or null). They are true / set
+only for a signed-in buyer who has a pending order for this `reserved` work; always `false` / `null`
+for anonymous callers and everyone else. Use them to show "Complete your payment" instead of
+"Reserved". A reservation past its 30-minute window is released when the page is read.
+
+#### `POST /api/v1/webhooks/payments/razorpay` (Razorpay calls this, not the frontend)
+
+Full URL: `https://<backend>/api/v1/webhooks/payments/razorpay`. Subscribe to: `payment.captured`,
+`order.paid`, `payment.failed`, `refund.processed` (other events are acknowledged and ignored).
+Headers: `X-Razorpay-Signature` (HMAC-SHA256 hex of the raw body with `RAZORPAY_WEBHOOK_SECRET`),
+`X-Razorpay-Event-Id` (replay guard). Answers `200 {"status": "processed"|"duplicate"|"ignored",
+"outcome": "..."}` for everything valid, including replays and unknown orders; `401` bad or missing
+signature (checked before the body is parsed); `400` signed but unreadable; `503` while
+`RAZORPAY_WEBHOOK_SECRET` is unset. An amount or currency that differs from the order is recorded as
+an anomaly (`payment_events.outcome`) and the order is **not** marked paid.
+
+**Late payment.** If money is captured after the 30-minute window already cancelled the order: the
+order is revived (paid, artwork sold) when the artwork is still on sale with no other live order;
+otherwise it stays `cancelled` with a `captured` payment ("paid, needs refund") for the owner to refund
+in the Razorpay dashboard. `refund.processed` for the full amount sets the order `refunded` (an
+artwork already `sold` is not relisted).
+
+Config: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. The account must have
+payment capture set to **automatic**.
 
 ### My artist profile (`/me/artist-profile*`)
 

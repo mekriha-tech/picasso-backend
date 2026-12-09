@@ -1,9 +1,13 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
+from app import jobs
 from app.core.config import settings
-from app.api.v1 import auth, artist_applications, admin, admin_images, catalogue, testimonials, exhibitions, me_artist_profile, studio
+from app.db.session import AsyncSessionLocal, engine
+from app.api.v1 import auth, artist_applications, admin, admin_images, catalogue, testimonials, exhibitions, me_artist_profile, studio, orders, webhooks
 from app.admin_panel.auth import AdminAuthRequired
 from app.admin_panel import login_routes
 from app.admin_panel import application_routes
@@ -14,7 +18,20 @@ from app.admin_panel import review_routes
 from app.admin_panel import user_routes
 from app.admin_panel import exhibition_routes
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = None
+    if settings.SCHEDULER_ENABLED:
+        task = jobs.start_scheduler(engine, AsyncSessionLocal)
+    try:
+        yield
+    finally:
+        if task is not None:
+            await jobs.stop_scheduler(task)
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.PROJECT_NAME,
     openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
     docs_url=f"{settings.API_V1_PREFIX}/docs",
@@ -48,6 +65,8 @@ app.include_router(
 )
 app.include_router(me_artist_profile.router, prefix=settings.API_V1_PREFIX, tags=["Artist Profile"])
 app.include_router(studio.router, prefix=settings.API_V1_PREFIX, tags=["Artist Studio"])
+app.include_router(orders.router, prefix=settings.API_V1_PREFIX, tags=["Orders"])
+app.include_router(webhooks.router, prefix=settings.API_V1_PREFIX, tags=["Webhooks"])
 app.include_router(admin.router, prefix=settings.API_V1_PREFIX, tags=["Admin"])
 app.include_router(admin_images.router, prefix=settings.API_V1_PREFIX, tags=["Admin"])
 app.include_router(catalogue.router, prefix=settings.API_V1_PREFIX, tags=["Catalogue"])

@@ -16,6 +16,7 @@ from app.schemas.catalogue import (
     PaginatedArtworksOut,
 )
 from app.services import catalogue as catalogue_service
+from app.services import orders as orders_service
 from app.services.catalogue import InvalidCursorError
 from app.services.teaser import (
     LOGIN_REQUIRED_MESSAGE,
@@ -120,6 +121,14 @@ async def get_artwork_route(
         if user is None and await catalogue_service.get_artwork_by_slug(db, slug) is not None:
             raise _login_required()
         raise HTTPException(status_code=404, detail="Artwork not found")
+    if artwork.get("status") == "reserved":
+        # Rule 19, lazily: a reservation past its payment window is released as the work is read,
+        # so the page is right even if the expiry job is not running.
+        if await orders_service.expire_due_for_artwork(db, uuid.UUID(str(artwork["id"]))):
+            artwork = await catalogue_service.get_artwork_by_slug(db, slug, only_ids=only_ids) or artwork
+    if user is not None and artwork.get("status") == "reserved":
+        pending = await orders_service.pending_order_id_for(db, user.id, uuid.UUID(str(artwork["id"])))
+        artwork = {**artwork, "reserved_by_me": pending is not None, "pending_order_id": pending}
     return artwork
 
 

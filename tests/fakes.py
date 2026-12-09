@@ -32,3 +32,49 @@ class InMemoryStorage:
 
     def owns(self, key, url):
         return key.startswith(f"{self.key_prefix}/") and url == self.public_url(key)
+
+
+class FakePaymentProvider:
+    """In-memory payment provider: no network, no credentials. Tests put the payments Razorpay
+    would report into `payments` and may make either call fail with `create_error` /
+    `fetch_error`."""
+
+    key_id = "rzp_test_fake"
+    secret = "fake-key-secret"
+
+    def __init__(self, prefix="order_FAKE"):
+        self.prefix = prefix
+        self.orders: list[dict] = []
+        self.payments: dict = {}
+        self.create_error: Exception | None = None
+        self.fetch_error: Exception | None = None
+        self.create_calls = 0
+
+    async def create_order(self, *, amount_paise, receipt, notes):
+        from app.services.payment_provider import ProviderOrder
+
+        self.create_calls += 1
+        if self.create_error is not None:
+            raise self.create_error
+        order = ProviderOrder(id=f"{self.prefix}{len(self.orders) + 1:04d}", amount=amount_paise, currency="INR")
+        self.orders.append({"id": order.id, "amount": amount_paise, "receipt": receipt, "notes": notes})
+        return order
+
+    async def fetch_payment(self, payment_id):
+        from app.services.payment_provider import ProviderPaymentNotFoundError
+
+        if self.fetch_error is not None:
+            raise self.fetch_error
+        if payment_id not in self.payments:
+            raise ProviderPaymentNotFoundError("unknown")
+        return self.payments[payment_id]
+
+    def verify_checkout_signature(self, *, order_id, payment_id, signature):
+        from app.services.payment_provider import checkout_signature_valid
+
+        return checkout_signature_valid(self.secret, order_id, payment_id, signature)
+
+    def sign(self, order_id, payment_id):
+        from app.services.payment_provider import hmac_sha256_hex
+
+        return hmac_sha256_hex(self.secret, f"{order_id}|{payment_id}".encode())

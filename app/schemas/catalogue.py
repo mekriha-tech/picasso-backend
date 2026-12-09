@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 from pydantic import BaseModel
 
@@ -41,6 +42,10 @@ class ArtworkDetailOut(ArtworkCardOut):
     category: str | None
     view_count: int
     images: list[ArtworkImageOut]
+    # Only for a signed-in buyer who has a live pending order for this work (false/null otherwise,
+    # always for anonymous callers): lets "Buy now" resume instead of showing "Reserved".
+    reserved_by_me: bool = False
+    pending_order_id: uuid.UUID | None = None
 
 
 class PaginatedArtworksOut(BaseModel):
