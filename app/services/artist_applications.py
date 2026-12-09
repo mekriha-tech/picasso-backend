@@ -1,6 +1,9 @@
+import asyncio
+import logging
+import secrets
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
@@ -13,7 +16,17 @@ from app.services.cooldowns import is_in_reapply_cooldown, reapply_available_at
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ListingType, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
+from app.services import image_processing
 from app.services.slugs import generate_unique_slug
+from app.services.storage import (
+    ImageStorage,
+    StorageNotConfiguredError,
+    storage_delete,
+    storage_for_provider,
+    storage_put,
+)
+
+logger = logging.getLogger(__name__)
 
 
 # A collector can attach up to this many sample works (0 is fine). The DB slot CHECK still allows
@@ -87,46 +100,210 @@ async def create_or_update_draft(
     return application
 
 
-async def set_application_work(
-    db: AsyncSession, application: ArtistApplication, slot_index: int, data: ApplicationWorkIn
-) -> ApplicationWork:
-    if application.status != ApplicationStatus.draft:
-        raise ApplicationNotEditableError("Cannot edit an application after it's been submitted.")
+NOT_EDITABLE = "Cannot edit an application after it's been submitted."
+IMAGE_REQUIRED = "Add a photo or an image_url for this work."
 
+
+def _stored_files(work: ApplicationWork) -> list[tuple[str, str, str | None]]:
+    """(provider, key, url) of the objects an uploaded work holds. Empty for an external link.
+    Read this BEFORE committing: a commit expires the row."""
+    if not work.storage_provider:
+        return []
+    return [
+        (work.storage_provider, key, url)
+        for key, url in ((work.storage_key, work.image_url), (work.preview_storage_key, work.preview_url))
+        if key
+    ]
+
+
+def _clear_stored_fields(work: ApplicationWork) -> None:
+    work.preview_url = None
+    work.storage_provider = None
+    work.storage_key = None
+    work.preview_storage_key = None
+
+
+async def _file_still_referenced(db: AsyncSession, key: str) -> bool:
+    in_images = await db.execute(
+        select(ArtworkImage.id)
+        .where(or_(ArtworkImage.storage_key == key, ArtworkImage.preview_storage_key == key))
+        .limit(1)
+    )
+    if in_images.first() is not None:
+        return True
+    in_works = await db.execute(
+        select(ApplicationWork.id)
+        .where(or_(ApplicationWork.storage_key == key, ApplicationWork.preview_storage_key == key))
+        .limit(1)
+    )
+    return in_works.first() is not None
+
+
+async def cleanup_stored_files(
+    db: AsyncSession,
+    files: list[tuple[str, str, str | None]],
+    storage: ImageStorage | None,
+    resolve_storage=storage_for_provider,
+) -> None:
+    """Best-effort removal of objects an application work no longer uses. Call AFTER the change
+    that dropped the reference has been committed. Never raises, and never deletes an object that
+    any artwork image or application work still points at, or one that is not ours."""
+    for provider, key, url in files:
+        try:
+            if await _file_still_referenced(db, key):
+                continue
+            owner = storage if storage is not None and storage.provider == provider else resolve_storage(provider)
+            if owner.owns(key, url):
+                await storage_delete(owner, key)
+        except Exception:
+            logger.warning("Could not clean up application photo %s", key)
+
+
+async def _get_work(db: AsyncSession, application_id: uuid.UUID, slot_index: int) -> ApplicationWork | None:
     result = await db.execute(
         select(ApplicationWork)
-        .where(ApplicationWork.application_id == application.id)
+        .where(ApplicationWork.application_id == application_id)
         .where(ApplicationWork.slot_index == slot_index)
     )
-    work = result.scalars().first()
-    if work is None:
+    return result.scalars().first()
+
+
+async def set_application_work(
+    db: AsyncSession,
+    application: ArtistApplication,
+    slot_index: int,
+    data: ApplicationWorkIn,
+    storage: ImageStorage | None = None,
+) -> ApplicationWork:
+    if application.status != ApplicationStatus.draft:
+        raise ApplicationNotEditableError(NOT_EDITABLE)
+
+    work = await _get_work(db, application.id, slot_index)
+    dropped: list[tuple[str, str, str | None]] = []
+    if data.image_url is None:
+        if work is None or not work.image_url:
+            raise ApplicationWorkValidationError(IMAGE_REQUIRED)
+    elif work is None:
         work = ApplicationWork(application_id=application.id, slot_index=slot_index)
         db.add(work)
+        work.image_url = data.image_url
+    elif data.image_url != work.image_url:
+        # Pointing the slot at a different image: an uploaded photo it held is no longer used.
+        dropped = _stored_files(work)
+        _clear_stored_fields(work)
+        work.image_url = data.image_url
 
     work.title = data.title
-    work.image_url = data.image_url
     work.year = data.year
     work.medium = data.medium
     work.dimensions = data.dimensions
 
     await db.commit()
     await db.refresh(work)
+    await cleanup_stored_files(db, dropped, storage)
     return work
 
 
-async def clear_application_work(db: AsyncSession, application: ArtistApplication, slot_index: int) -> None:
+async def upload_application_work_image(
+    db: AsyncSession,
+    storage: ImageStorage,
+    application: ArtistApplication,
+    slot_index: int,
+    data: bytes,
+) -> ApplicationWork:
+    """Stores an uploaded photo in the slot (creating a title-less slot if there is none yet; the
+    applicant fills the title with PUT). Replaces and cleans up any earlier photo."""
     if application.status != ApplicationStatus.draft:
-        raise ApplicationNotEditableError("Cannot edit an application after it's been submitted.")
+        raise ApplicationNotEditableError(NOT_EDITABLE)
+    if not storage.configured:
+        raise StorageNotConfiguredError("Image storage is not configured.")
 
-    result = await db.execute(
-        select(ApplicationWork)
-        .where(ApplicationWork.application_id == application.id)
-        .where(ApplicationWork.slot_index == slot_index)
-    )
-    work = result.scalars().first()
+    application_id = application.id
+    # Validate, decode and re-encode before taking any lock. Raises InvalidImageError /
+    # ImageTooLargeError with the existing copy.
+    processed = await asyncio.to_thread(image_processing.process_image, data)
+
+    # Re-read the status under a row lock so a concurrent submit cannot be overtaken.
+    locked = (
+        await db.execute(
+            select(ArtistApplication)
+            .where(ArtistApplication.id == application_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if locked is None or locked.status != ApplicationStatus.draft:
+        await db.rollback()
+        raise ApplicationNotEditableError(NOT_EDITABLE)
+
+    prefix = storage.key_prefix
+    full_key = f"{prefix}/artworks/{secrets.token_hex(16)}.webp"
+    preview_key = f"{prefix}/artworks/{secrets.token_hex(16)}.webp"
+    uploaded: list[str] = []
+    try:
+        full_url = await storage_put(storage, full_key, processed.full, processed.content_type)
+        uploaded.append(full_key)
+        preview_url = await storage_put(storage, preview_key, processed.preview, processed.content_type)
+        uploaded.append(preview_key)
+
+        work = await _get_work(db, application_id, slot_index)
+        dropped: list[tuple[str, str, str | None]] = []
+        if work is None:
+            work = ApplicationWork(application_id=application_id, slot_index=slot_index, title="")
+            db.add(work)
+        else:
+            dropped = _stored_files(work)
+        work.image_url = full_url
+        work.preview_url = preview_url
+        work.storage_provider = storage.provider
+        work.storage_key = full_key
+        work.preview_storage_key = preview_key
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        for key in uploaded:  # don't leave orphaned objects behind
+            try:
+                await storage_delete(storage, key)
+            except Exception:
+                logger.warning("Could not clean up orphaned object %s", key)
+        raise
+    await db.refresh(work)
+    await cleanup_stored_files(db, dropped, storage)
+    return work
+
+
+async def clear_application_work(
+    db: AsyncSession, application: ArtistApplication, slot_index: int, storage: ImageStorage | None = None
+) -> None:
+    """Removes the whole slot (an image is required, so a slot cannot exist without one) and any
+    uploaded photo it held. Idempotent."""
+    if application.status != ApplicationStatus.draft:
+        raise ApplicationNotEditableError(NOT_EDITABLE)
+
+    work = await _get_work(db, application.id, slot_index)
     if work is not None:
+        dropped = _stored_files(work)
         await db.delete(work)
         await db.commit()
+        await cleanup_stored_files(db, dropped, storage)
+
+
+async def delete_application(
+    db: AsyncSession, application: ArtistApplication, storage: ImageStorage | None = None
+) -> None:
+    """Deletes an application with its works and their uploaded photos. Photos already carried
+    over to an artwork are kept (cleanup skips anything still referenced)."""
+    works = await get_application_works(db, application.id)
+    dropped = [f for w in works for f in _stored_files(w)]
+    for w in works:
+        await db.delete(w)
+    await db.delete(application)
+    await db.commit()
+    await cleanup_stored_files(db, dropped, storage)
+
+
+class ApplicationWorkValidationError(Exception):
+    pass
 
 
 class ApplicationValidationError(Exception):
@@ -153,6 +330,8 @@ async def submit_application(db: AsyncSession, application: ArtistApplication) -
     errors: dict[str, list[str]] = {}
     if len(works) > MAX_APPLICATION_WORKS:
         errors["works"] = [f"You can add up to {MAX_APPLICATION_WORKS} works."]
+    elif any(not (w.title or "").strip() for w in works):
+        errors["works"] = ["Give each work a title."]
     if not application.full_name:
         errors["full_name"] = ["Tell us your name."]
     if not application.phone:
@@ -222,11 +401,12 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
     existing_artwork_slugs = {row[0] for row in artwork_slugs_result.all()}
 
     for work in works:
-        artwork_slug = generate_unique_slug(work.title, existing_artwork_slugs)
+        title = work.title or "Untitled"
+        artwork_slug = generate_unique_slug(title, existing_artwork_slugs)
         existing_artwork_slugs.add(artwork_slug)
         artwork = Artwork(
             artist_id=profile.id,
-            title=work.title,
+            title=title,
             slug=artwork_slug,
             year=work.year,
             medium=work.medium,
@@ -237,7 +417,13 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
         )
         db.add(artwork)
         await db.flush()
-        db.add(ArtworkImage(artwork_id=artwork.id, url=work.image_url, is_primary=True, sort_order=0))
+        # An uploaded photo is shared, not copied: the artwork image points at the same objects
+        # (and carries their storage keys so the artwork pipeline can delete them later).
+        db.add(ArtworkImage(
+            artwork_id=artwork.id, url=work.image_url, preview_url=work.preview_url,
+            storage_provider=work.storage_provider, storage_key=work.storage_key,
+            preview_storage_key=work.preview_storage_key, is_primary=True, sort_order=0,
+        ))
 
     application.status = ApplicationStatus.approved
     application.reviewed_at = func.now()
@@ -259,7 +445,8 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
 
 
 async def reject_application(
-    db: AsyncSession, application: ArtistApplication, admin: User, reason: str
+    db: AsyncSession, application: ArtistApplication, admin: User, reason: str,
+    storage: ImageStorage | None = None,
 ) -> ArtistApplication:
     if application.status not in (ApplicationStatus.submitted, ApplicationStatus.under_review):
         raise ApplicationNotEditableError("Only a submitted or under-review application can be rejected.")
@@ -273,8 +460,19 @@ async def reject_application(
     user = result.scalars().first()
     user.artist_status = ArtistStatus.rejected
 
+    # A rejected application's photos are no longer needed: drop the files and blank the dead
+    # link (admin pages show "Photo removed"). External links are left as they are.
+    dropped: list[tuple[str, str, str | None]] = []
+    for work in await get_application_works(db, application.id):
+        files = _stored_files(work)
+        if files:
+            dropped.extend(files)
+            _clear_stored_fields(work)
+            work.image_url = ""
+
     await db.commit()
     await db.refresh(application)
+    await cleanup_stored_files(db, dropped, storage)
     return application
 
 

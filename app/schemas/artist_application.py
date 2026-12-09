@@ -11,7 +11,8 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 class ApplicationWorkIn(BaseModel):
     title: str
-    image_url: str
+    # Optional when the slot already holds an uploaded photo (omit it to keep that photo).
+    image_url: str | None = None
     year: int | None = None
     medium: str | None = None
     dimensions: str | None = None
@@ -24,6 +25,7 @@ class ApplicationWorkOut(BaseModel):
     medium: str | None
     dimensions: str | None
     image_url: str
+    preview_url: str | None = None
 
 
 class ArtistApplicationIn(BaseModel):

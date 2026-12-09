@@ -170,7 +170,11 @@ CREATE TABLE application_works (
   year            SMALLINT,
   medium          TEXT,
   dimensions      TEXT,
-  image_url       TEXT NOT NULL,
+  image_url       TEXT NOT NULL,   -- external link, or the full-size URL of an uploaded photo
+  preview_url         TEXT,        -- uploaded photos only (800px WebP); storage_* mirror artwork_images
+  storage_provider    TEXT,
+  storage_key         TEXT,
+  preview_storage_key TEXT,
   UNIQUE (application_id, slot_index)
 );
 ```
@@ -538,7 +542,8 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | GET | `/me/artist-application` | Current application + its three slots (the `apply` screen reads this) |
 | POST | `/me/artist-application` | Creates/updates the draft |
 | PUT | `/me/artist-application/works/{slot}` | Sets slot 0–2 `{title, year, medium, dimensions, image_url}` |
-| DELETE | `/me/artist-application/works/{slot}` | Clears a slot |
+| DELETE | `/me/artist-application/works/{slot}` | Clears a slot (and deletes its uploaded files) |
+| POST | `/me/artist-application/works/{slot}/image` | Multipart field `file` (JPEG/PNG/WebP, 15 MB, 40 MP; same pipeline and error copy as artwork images). Slot 0–1, draft only; creates a title-less slot if empty, replaces and cleans up an existing photo. `DELETE` on the same path clears the slot. On approval the uploaded images are shared with the draft artworks (same storage objects); on rejection the files are deleted and `image_url` blanked |
 | POST | `/me/artist-application/submit` | Validates rules 1–3, sets `pending`. 422 with `{"works": ["You can add up to 2 works."]}` / `{"phone": ["Tell us your phone number."]}` / `{"full_name": ["Tell us your name."]}`. Admin panel: `GET /admin/applications/count` (session-gated JSON `{"count": n}`, submitted + under_review) feeds the waiting badge on the Applications nav link |
 
 ### 4.6a Artist profile (requires `artist_status = 'approved'`)

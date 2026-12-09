@@ -26,8 +26,15 @@
             "title": "Dimensions"
           },
           "image_url": {
-            "title": "Image Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
           },
           "medium": {
             "anyOf": [
@@ -57,8 +64,7 @@
           }
         },
         "required": [
-          "title",
-          "image_url"
+          "title"
         ],
         "title": "ApplicationWorkIn",
         "type": "object"
@@ -90,6 +96,17 @@
               }
             ],
             "title": "Medium"
+          },
+          "preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Url"
           },
           "slot_index": {
             "title": "Slot Index",
@@ -1452,6 +1469,20 @@
           "file"
         ],
         "title": "Body_upload_artwork_image_route_api_v1_admin_artworks__artwork_id__images_post",
+        "type": "object"
+      },
+      "Body_upload_my_application_work_image_api_v1_me_artist_application_works__slot__image_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_my_application_work_image_api_v1_me_artist_application_works__slot__image_post",
         "type": "object"
       },
       "Body_upload_my_artwork_images_api_v1_studio_artworks__artwork_id__images_post": {
@@ -5439,6 +5470,102 @@
           }
         ],
         "summary": "Set My Application Work",
+        "tags": [
+          "Artist Application"
+        ]
+      }
+    },
+    "/api/v1/me/artist-application/works/{slot}/image": {
+      "delete": {
+        "description": "Removes the slot's photo. An image is required for a slot, so this clears the whole slot\n(title and details too), exactly like DELETE on the slot itself.",
+        "operationId": "delete_my_application_work_image_api_v1_me_artist_application_works__slot__image_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "title": "Slot",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete My Application Work Image",
+        "tags": [
+          "Artist Application"
+        ]
+      },
+      "post": {
+        "operationId": "upload_my_application_work_image_api_v1_me_artist_application_works__slot__image_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "title": "Slot",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_my_application_work_image_api_v1_me_artist_application_works__slot__image_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationWorkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload My Application Work Image",
         "tags": [
           "Artist Application"
         ]

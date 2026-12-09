@@ -22,7 +22,9 @@
     {% for work in works %}
       <div class="card">
         {% if work.image_url.startswith(("http://", "https://")) %}
-          <a href="{{ work.image_url }}" target="_blank" rel="noopener"><img src="{{ work.image_url }}" alt="{{ work.title }}"></a>
+          <a href="{{ work.image_url }}" target="_blank" rel="noopener"><img src="{{ work.preview_url if work.preview_url and work.preview_url.startswith(("http://", "https://")) else work.image_url }}" alt="{{ work.title }}"></a>
+        {% elif not work.image_url %}
+          <p class="error">Photo removed (application was rejected).</p>
         {% else %}
           <p class="error">Image link not shown (not an http(s) URL).</p>
         {% endif %}
