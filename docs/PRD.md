@@ -435,6 +435,7 @@ CREATE INDEX refresh_tokens_expiry_idx ON refresh_tokens(expires_at)
 | `POST /auth/logout-all` | every unrevoked token for the user |
 | Password reset completed | every token for the user |
 | Password changed (`/auth/password/change`) | every token for the user, then one new session for the caller (reason `password_change`) |
+| Password set (`/auth/password/set`) | same as a password change (reason `password_change`) |
 | Google sign-in on an account with a temporary password | every earlier token for the user (reason `google_link`) |
 | Google sign-in links a non-admin password account with `email_verified_at` NULL | password cleared; every earlier token for the user (reason `google_link`) |
 | Reuse detected | the whole `family_id` |
@@ -452,6 +453,10 @@ CREATE INDEX refresh_tokens_expiry_idx ON refresh_tokens(expires_at)
 Base path `/api/v1`. JSON only. Auth via a stateless JWT access token (15 min, `Authorization: Bearer`) plus an opaque single-use refresh token backed by the `refresh_tokens` table (§3.9) in an httpOnly cookie. All list endpoints are cursor-paginated: `?limit=24&cursor=<opaque>` → `{ "items": [...], "next_cursor": "..." }`. Errors are RFC 7807 problem+json: `{ "type", "title", "status", "detail", "errors": {field: [msg]} }`.
 
 ### 4.1 Auth
+The `user` object returned by register, login, google and password change/set, and `/auth/me`, carries `has_password: bool` (true iff `password_hash` is set; the hash is never exposed). The UI uses it to offer "Set a password" or "Change password".
+
+**Fixed user-facing copy for auth** (§4.6 holds only the artist-application copy, so the auth strings are listed here; reuse verbatim): `Invalid email or password`, `Google sign-in failed`, `Google sign-in is not configured`, `Google sign-in is temporarily unavailable`, `Current password is incorrect`, `This account has no password because it signs in with Google. Use Google sign-in instead.`, `This account already has a password. Use change password instead.`, `New password must be different from your current password`, `Password must not be empty`, `Password must be at least 8 characters`, `Password must be at most 128 characters`.
+
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/auth/register` | `{email, password, full_name}` → user + tokens. Password policy: 8 to 128 characters (shared with `/auth/password/change`); violations answer 422 with a string `detail` |
@@ -462,9 +467,10 @@ Base path `/api/v1`. JSON only. Auth via a stateless JWT access token (15 min, `
 | POST | `/auth/logout-all` | **Auth.** Revokes every unrevoked refresh token for the user |
 | GET | `/auth/sessions` | **Auth.** Active sessions from `refresh_tokens` (created, last used, user agent, IP) for the account Profile tab |
 | DELETE | `/auth/sessions/{id}` | **Auth.** Revoke one session |
+| POST | `/auth/password/set` | **Auth.** `{google_credential, new_password}` for an account with no password (Google-only, or password cleared by Google linking). `google_credential` is a Google ID token, verified like `/auth/google`; its email must match the caller's (case-insensitive) and its `iat` must be at most 5 minutes old (and not in the future beyond 10 s of clock skew), else 401 `Google sign-in failed` (bad, expired, stale and other-account tokens are not told apart). Check order: Bearer 401, 503 if `GOOGLE_CLIENT_ID` unset, credential 401, deactivated 401, account already has a password 400 `This account already has a password. Use change password instead.`, password policy 422 (shared with `/auth/password/change`). Success: like login; sets `email_verified_at` if empty (so a later Google sign-in does not clear the new password), revokes every refresh token (reason `password_change`), starts a fresh session. Row-locked. Not in the `must_change_password` allow-list (such accounts have a password and use `/auth/password/change`) |
 | POST | `/auth/password/change` | **Auth.** `{current_password, new_password}` → like login. Clears `users.must_change_password`, revokes all refresh tokens (reason `password_change`) and starts a fresh session. While `must_change_password` is true every other authenticated endpoint except `/auth/me`, `/auth/logout`, `/auth/refresh` answers 403 `password_change_required` |
 | POST | `/auth/password/forgot` · `/auth/password/reset` | Emailed single-use token; a completed reset revokes all refresh tokens |
-| GET | `/auth/me` | Current user incl. `artist_status`, `is_admin`, `artist_profile_id` — the front end gates `/studio` on this |
+| GET | `/auth/me` | Current user incl. `artist_status`, `is_admin`, `has_password`, `artist_profile_id` — the front end gates `/studio` on this |
 
 ### 4.2 Public catalogue
 | Method | Path | Notes |

@@ -19,10 +19,12 @@ from app.schemas.user import (
     LoginRequest,
     MeResponse,
     PasswordChangeRequest,
+    PasswordSetRequest,
     GoogleLoginRequest,
 )
 from app.services import google_signin
 from app.services import password_change as password_change_service
+from app.services import password_set as password_set_service
 from app.services.google_identity import (
     GoogleTokenError,
     GoogleUnavailableError,
@@ -47,6 +49,8 @@ REUSE_GRACE_PERIOD = timedelta(seconds=10)
 
 # Shared by /login and /google so a deactivated account reads the same on both.
 INVALID_CREDENTIALS = "Invalid email or password"
+
+GOOGLE_FAILED = "Google sign-in failed"
 
 router = APIRouter()
 
@@ -176,7 +180,7 @@ async def google_login(
     try:
         identity = await verify(payload.id_token)
     except GoogleTokenError:
-        raise HTTPException(status_code=401, detail="Google sign-in failed")
+        raise HTTPException(status_code=401, detail=GOOGLE_FAILED)
     except GoogleUnavailableError:
         raise HTTPException(status_code=503, detail="Google sign-in is temporarily unavailable")
 
@@ -219,6 +223,43 @@ async def change_password(
     return {"user": user, "access_token": create_access_token(subject=str(user.id))}
 
 
+@router.post("/password/set", response_model=RegisterResponse)
+async def set_password(
+    payload: PasswordSetRequest,
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    verify: GoogleVerifier | None = Depends(get_google_verifier),
+    db: AsyncSession = Depends(get_db),
+):
+    """Lets an account without a password set one, proven by a fresh Google ID token."""
+    if verify is None:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured")
+    # The token is verified before anything about the account's password state is looked at.
+    try:
+        identity = await verify(payload.google_credential)
+    except GoogleTokenError:
+        raise HTTPException(status_code=401, detail=GOOGLE_FAILED)
+    except GoogleUnavailableError:
+        raise HTTPException(status_code=503, detail="Google sign-in is temporarily unavailable")
+
+    try:
+        user, raw_refresh_token = await password_set_service.set_password(
+            db,
+            current_user.id,
+            identity,
+            payload.new_password,
+            user_agent=request.headers.get("user-agent"),
+            ip_address=request.client.host if request.client else None,
+        )
+    except password_change_service.PasswordChangeError as exc:
+        headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 and exc.detail == "Not authenticated" else None
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail, headers=headers)
+
+    set_refresh_token_cookie(response, raw_refresh_token)
+    return {"user": user, "access_token": create_access_token(subject=str(user.id))}
+
+
 @router.get("/me", response_model=MeResponse)
 async def get_me(
     current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
@@ -234,6 +275,7 @@ async def get_me(
         "is_admin": current_user.is_admin,
         "artist_status": current_user.artist_status,
         "must_change_password": current_user.must_change_password,
+        "has_password": current_user.has_password,
         "artist_profile_id": profile_id,
     }
 
