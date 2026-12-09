@@ -145,9 +145,10 @@ def test_new_user_created_and_signed_in(h, api, google):
     assert r.status_code == 200, r.text
     body = r.json()
     assert set(body) == {"user", "access_token", "token_type"} and body["token_type"] == "bearer"
-    assert set(body["user"]) == {"id", "email", "full_name", "is_admin", "must_change_password"}
+    assert set(body["user"]) == {"id", "email", "full_name", "is_admin", "must_change_password", "has_password"}
     assert body["user"]["email"] == "new@x.test" and body["user"]["full_name"] == "Google Name"
     assert body["user"]["is_admin"] is False and body["user"]["must_change_password"] is False
+    assert body["user"]["has_password"] is False
     cookie_header = r.headers["set-cookie"].lower()
     assert "httponly" in cookie_header and "samesite=lax" in cookie_header
     assert "path=/api/v1/auth" in cookie_header
@@ -473,8 +474,9 @@ def make_token(private, **overrides):
 
 @pytest.mark.parametrize("issuer", ["accounts.google.com", "https://accounts.google.com"])
 def test_real_verifier_accepts_a_good_token_off_the_event_loop(real, keys, issuer):
-    identity = real(make_token(keys[0][0], iss=issuer))
-    assert identity == GoogleIdentity(email="g@x.test", name="G Person", picture=PIC)
+    iat = int(time.time())
+    identity = real(make_token(keys[0][0], iss=issuer, iat=iat, exp=iat + 3600))
+    assert identity == GoogleIdentity(email="g@x.test", name="G Person", picture=PIC, issued_at=iat)
     assert real.seen["urls"] == ["https://www.googleapis.com/oauth2/v1/certs"]
     assert real.seen["threads"][0] != threading.get_ident()
     assert real.seen["timeouts"][0] <= 10
@@ -492,15 +494,24 @@ def test_real_verifier_accepts_a_good_token_off_the_event_loop(real, keys, issue
         {"email": None},
         {"email": ""},
         {"exp": None},
+        {"iat": None},
+        {"iat": int(time.time()) + 3600, "exp": int(time.time()) + 7200},
+        {"iat": "yesterday"},
     ],
     ids=[
         "wrong-audience", "wrong-issuer", "expired", "unverified", "no-verified-claim",
-        "string-false", "no-email", "empty-email", "no-expiry",
+        "string-false", "no-email", "empty-email", "no-expiry", "no-iat", "future-iat", "string-iat",
     ],
 )
 def test_real_verifier_rejects_bad_claims(real, keys, overrides):
     with pytest.raises(GoogleTokenError):
         real(make_token(keys[0][0], **overrides))
+
+
+def test_real_verifier_reports_iat_and_tolerates_small_skew(real, keys):
+    now = int(time.time())
+    identity = real(make_token(keys[0][0], iat=now + 5, exp=now + 3600))
+    assert identity.issued_at == now + 5
 
 
 def test_real_verifier_rejects_tampered_and_foreign_tokens(real, keys):

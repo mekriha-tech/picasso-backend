@@ -25,6 +25,8 @@ class GoogleIdentity:
     email: str
     name: str | None
     picture: str | None
+    # `iat` claim (epoch seconds). The verifier always sets it; None only in hand-built identities.
+    issued_at: int | None = None
 
 
 class GoogleTokenError(Exception):
@@ -59,12 +61,18 @@ def _verify_sync(token: str, client_id: str) -> GoogleIdentity:
     email = claims.get("email")
     if claims.get("email_verified") is not True or not isinstance(email, str) or not email:
         raise GoogleTokenError("Google has not verified this email address")
+    # google-auth already requires iat, rejects one further in the future than the skew allowance
+    # and rejects expired tokens; here it only has to be a real number to be usable for freshness.
+    issued_at = claims.get("iat")
+    if isinstance(issued_at, bool) or not isinstance(issued_at, int):
+        raise GoogleTokenError("Google ID token has no usable issue time")
     name = claims.get("name")
     picture = claims.get("picture")
     return GoogleIdentity(
         email=email,
         name=(name.strip() or None) if isinstance(name, str) else None,
         picture=picture if isinstance(picture, str) and picture.startswith("https://") else None,
+        issued_at=issued_at,
     )
 
 

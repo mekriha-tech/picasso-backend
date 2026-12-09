@@ -1899,6 +1899,10 @@
             "title": "Full Name",
             "type": "string"
           },
+          "has_password": {
+            "title": "Has Password",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1920,7 +1924,8 @@
           "full_name",
           "avatar_url",
           "is_admin",
-          "artist_status"
+          "artist_status",
+          "has_password"
         ],
         "title": "MeResponse",
         "type": "object"
@@ -2007,6 +2012,26 @@
           "new_password"
         ],
         "title": "PasswordChangeRequest",
+        "type": "object"
+      },
+      "PasswordSetRequest": {
+        "properties": {
+          "google_credential": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Google Credential",
+            "type": "string"
+          },
+          "new_password": {
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "google_credential",
+          "new_password"
+        ],
+        "title": "PasswordSetRequest",
         "type": "object"
       },
       "RegisterResponse": {
@@ -2708,6 +2733,10 @@
             "title": "Full Name",
             "type": "string"
           },
+          "has_password": {
+            "title": "Has Password",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -2727,7 +2756,8 @@
           "id",
           "email",
           "full_name",
-          "is_admin"
+          "is_admin",
+          "has_password"
         ],
         "title": "UserResponse",
         "type": "object"
@@ -4136,6 +4166,53 @@
           }
         ],
         "summary": "Change Password",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password/set": {
+      "post": {
+        "description": "Lets an account without a password set one, proven by a fresh Google ID token.",
+        "operationId": "set_password_api_v1_auth_password_set_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordSetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Password",
         "tags": [
           "Auth"
         ]

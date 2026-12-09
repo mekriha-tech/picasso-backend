@@ -30,6 +30,7 @@ wishlist, or notification model/endpoint in the codebase.
 | POST | `/api/v1/auth/refresh` | ✅ |
 | POST | `/api/v1/auth/logout` | ✅ |
 | POST | `/api/v1/auth/password/change` | ✅ (temporary-password flow, see §3) |
+| POST | `/api/v1/auth/password/set` | ✅ (Google-only accounts set a first password, see §3) |
 | POST | `/api/v1/auth/logout-all` | ✅ |
 | GET | `/api/v1/auth/sessions` | ✅ |
 | DELETE | `/api/v1/auth/sessions/{id}` | ✅ |
@@ -117,7 +118,7 @@ frontend error-handling layer gets too invested in one shape or the other.
   ```jsonc
   {
     "user": { "id": "uuid", "email": "a@b.com", "full_name": "string", "is_admin": false,
-              "must_change_password": false },
+              "must_change_password": false, "has_password": true },
     "access_token": "eyJ...",
     "token_type": "bearer"
   }
@@ -194,7 +195,7 @@ Requires `Authorization: Bearer <access_token>`.
   ```jsonc
   { "id": "uuid", "email": "a@b.com", "full_name": "string", "avatar_url": null,
     "is_admin": false, "artist_status": "none", "must_change_password": false,
-    "artist_profile_id": null }   // UUID string once the user has an artist profile
+    "has_password": true, "artist_profile_id": null }   // UUID string once the user has an artist profile
   ```
   `artist_status` is one of `none` / `pending` / `approved` / `rejected` (see the artist
   application flow below). `artist_profile_id` is the caller's artist profile UUID, or `null` when
@@ -243,7 +244,45 @@ password account, flagged or not.
 - Concurrent requests are serialised on the user row; the loser gets the `400` incorrect-password
   response.
 
+### `POST /api/v1/auth/password/set`
+
+Lets an account **without a password** (created by Google sign-in, or whose password Google
+linking removed) set one. Requires `Authorization: Bearer <access_token>`. There is no current
+password to prove ownership, so the request carries a **fresh Google ID token**: the frontend runs
+Google Identity Services again right when the user submits the form (do not reuse the token from
+the original sign-in) and sends the credential.
+
+```jsonc
+// Request
+{ "google_credential": "eyJhbGciOiJSUzI1NiIs...", "new_password": "string" }
+```
+- `200` → same shape as `/login` (`user` with `has_password: true`, `access_token`, `token_type`)
+  and a fresh `refresh_token` cookie. Every earlier refresh token of the user is revoked (as in
+  `/password/change`), the email is marked verified, and a later Google sign-in keeps the password.
+- `400` → `{"detail": "This account already has a password. Use change password instead."}`
+  (use `/auth/password/change`; the UI should check `user.has_password` first).
+- `401` → `{"detail": "Google sign-in failed"}` - credential invalid, expired, issued more than 5
+  minutes ago, future-dated, unverified email, or for a different email than the signed-in account
+  (deliberately not told apart; ask the user to try Google again).
+- `401` → `{"detail": "Not authenticated"}` (missing/invalid access token, or deactivated account)
+- `403` → `{"detail": "password_change_required"}` for a `must_change_password` account (it has a
+  password; use `/auth/password/change`).
+- `422` → string `detail` for the password policy, same copy as `/auth/password/change`
+  (`Password must not be empty` / `at least 8 characters` / `at most 128 characters`); list-shaped
+  422 for a missing or empty `google_credential` or `new_password`.
+- `503` → `{"detail": "Google sign-in is not configured"}` or
+  `{"detail": "Google sign-in is temporarily unavailable"}` (retry).
+
+Order of checks: access token, Google configured, credential (verified, same email, fresh),
+deactivated, already has a password, password policy. The credential is verified before the
+password state is revealed. Concurrent calls are serialised on the user row; the loser gets the
+`400`. No rate limiting (neither does `/login`); the endpoint does nothing without a fresh Google
+token for the account's own email.
+
 ### Forced password change (`must_change_password`)
+
+`has_password: bool` (additive) is on every `user` object (register, login, google, password
+change/set) and on `GET /auth/me`; it is true iff the account has a password.
 
 `must_change_password: bool` is now on the `user` object of `/register` and `/login` and on
 `GET /auth/me` (additive; `false` for all existing accounts). While it is `true`, **every**

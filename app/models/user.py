@@ -60,3 +60,7 @@ class User(Base):
         server_default=func.now(), 
         onupdate=func.now()
     )
+    @property
+    def has_password(self) -> bool:
+        """Exposed to the API instead of the hash itself."""
+        return bool(self.password_hash)
