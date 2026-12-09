@@ -282,7 +282,7 @@ ALTER TABLE auctions
 ```sql
 CREATE TABLE orders (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  order_number    TEXT NOT NULL UNIQUE,    -- e.g. PIC-2026-000418
+  order_number    TEXT NOT NULL UNIQUE,    -- e.g. CNV-2026-7K3QX9HM (random, unambiguous characters)
   buyer_id        UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
   artwork_id      UUID NOT NULL REFERENCES artworks(id) ON DELETE RESTRICT,
   artist_id       UUID NOT NULL REFERENCES artist_profiles(id) ON DELETE RESTRICT,
@@ -293,7 +293,8 @@ CREATE TABLE orders (
   platform_fee    NUMERIC(12,2) NOT NULL DEFAULT 0,
   artist_payout   NUMERIC(12,2) NOT NULL DEFAULT 0,
   shipping_name   TEXT,
-  shipping_address JSONB,
+  shipping_phone  TEXT,                    -- added (issue #72): the owner ships and may need to call
+  shipping_address JSONB,                  -- {line1, line2?, city, state, pincode, country 'IN'}
   payment_due_at  TIMESTAMPTZ,             -- rule 19 expiry window
   paid_at         TIMESTAMPTZ,
   fulfilled_at    TIMESTAMPTZ,
@@ -311,7 +312,8 @@ CREATE TABLE payments (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id        UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   provider        TEXT NOT NULL,           -- 'razorpay' | 'stripe' (TBD)
-  provider_ref    TEXT,                    -- payment intent / order id
+  provider_ref    TEXT,                    -- the Razorpay order id (unique per provider)
+  provider_payment_id TEXT,                -- added (issue #72): the Razorpay payment id, set on capture
   status          payment_status NOT NULL DEFAULT 'created',
   amount          NUMERIC(12,2) NOT NULL,
   raw_payload     JSONB,                   -- webhook body, for reconciliation
@@ -319,7 +321,24 @@ CREATE TABLE payments (
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX payments_provider_ref_idx ON payments(provider, provider_ref);
+
+-- added (issue #72): one payment row per order, and the ledger of processed webhook events
+-- (the replay guard; an `outcome` starting `anomaly_` is something the admin should look at).
+CREATE UNIQUE INDEX payments_order_id_key ON payments(order_id);
+CREATE TABLE payment_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), provider TEXT NOT NULL, event_id TEXT NOT NULL,
+  event_type TEXT NOT NULL, order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
+  outcome TEXT NOT NULL, detail JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (provider, event_id)
+);
 ```
+
+**Checkout (decided, issue #72).** Provider: Razorpay. Orders are charged to the owner's Razorpay account; there is no commission, no Razorpay Route or split, and no shipping integration. The owner ships manually and pays each artist manually after Razorpay settles, so `platform_fee` and `artist_payout` stay 0 and nothing reads them in v1. `orders.auction_id` has no foreign key until the auctions table exists.
+
+- **Payment window: 30 minutes** (`PAYMENT_WINDOW`, rule 19). `expire_unpaid_orders` runs every 5 minutes in-process (Postgres advisory lock; the job is idempotent under row locks), and expiry also happens lazily when an artwork or the buyer's orders are read or purchased.
+- **State machine:** `pending_payment` -> `paid` (capture confirmed, artwork `sold` through rule 20 with `sold_price` = amount charged) -> `fulfilled` (admin). `pending_payment` -> `cancelled` (expiry or admin). `paid`/`fulfilled` -> `refunded` (full `refund.processed`; the artwork stays `sold`, the admin decides whether to relist it).
+- **Late payment:** a capture on an order already cancelled by expiry revives it (re-reserved, paid, sold) if the artwork is still `published` for sale with no live order. Otherwise the order stays `cancelled` and the captured payment is the "paid, needs refund" case: `orders.status = 'cancelled' AND payments.status = 'captured'`. The owner refunds in the Razorpay dashboard; `refund.processed` then sets the payment `refunded` and the order leaves the list.
+- **Capture:** the Razorpay account must have payment capture set to **automatic**. The backend never captures; an `authorized` payment is treated as not paid yet.
 
 ### 3.8 wishlists, exhibitions, testimonials, notifications
 
@@ -455,6 +474,8 @@ Base path `/api/v1`. JSON only. Auth via a stateless JWT access token (15 min, `
 ### 4.1 Auth
 The `user` object returned by register, login, google and password change/set, and `/auth/me`, carries `has_password: bool` (true iff `password_hash` is set; the hash is never exposed). The UI uses it to offer "Set a password" or "Change password".
 
+**Fixed user-facing copy for checkout** (issue #72; reuse verbatim): `This artwork is no longer available`, `You can't buy your own artwork`, `This artwork is not for sale at a fixed price`, `Payments are not available yet`, `Payments are temporarily unavailable. Please try again in a moment.`, `The payment could not be started. Please try again.`, `Payment verification failed`, `The payment details do not match this order`, `The payment was not completed`, `Your payment was received, but this order had expired and the artwork is no longer available. We will refund you.`
+
 **Fixed user-facing copy for auth** (§4.6 holds only the artist-application copy, so the auth strings are listed here; reuse verbatim): `Invalid email or password`, `Google sign-in failed`, `Google sign-in is not configured`, `Google sign-in is temporarily unavailable`, `Current password is incorrect`, `This account has no password because it signs in with Google. Use Google sign-in instead.`, `This account already has a password. Use change password instead.`, `New password must be different from your current password`, `Password must not be empty`, `Password must be at least 8 characters`, `Password must be at most 128 characters`.
 
 | Method | Path | Notes |
@@ -506,7 +527,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/artworks/{id}/purchase` | Fixed price only. Creates order (`pending_payment`), reserves the artwork, returns a payment intent. Idempotent per artwork+user |
-| POST | `/orders/{id}/pay` | Confirms/attaches provider payment |
+| POST | `/orders/{id}/pay` | `{razorpay_payment_id, razorpay_order_id, razorpay_signature}`. Verifies the Checkout signature, then fetches the payment from Razorpay and checks status, amount, currency and order id before marking paid. `200` paid; `202` still pending (Razorpay unreachable or payment not captured yet; the webhook finishes it) |
 | POST | `/webhooks/payments/{provider}` | Signature-verified. Drives `payments.status` → `orders.status`. Must be idempotent on `provider_ref` |
 
 ### 4.6 Artist application
@@ -618,8 +639,8 @@ Formatting stays on the client: INR `en-IN` with a `₹ ` prefix; countdown `Dd 
 ---
 
 ## 8. Decisions still needed
-1. Payment provider (Razorpay is the obvious fit for INR) — determines the `payments` columns and webhook shape.
-2. Platform commission rate and whether payouts are in v1 scope.
+1. ~~Payment provider.~~ **Resolved: Razorpay** (test mode first). Webhook: `POST /webhooks/payments/razorpay`.
+2. ~~Platform commission rate and whether payouts are in v1 scope.~~ **Resolved: no commission and no payout accounting in v1.** The owner pays artists manually after Razorpay settles.
 3. Auction payment window after winning (48h assumed) and the consequence of non-payment.
 4. Whether display-only works from non-approved users are allowed at all (currently no — `artworks.artist_id` requires an `artist_profiles` row).
 5. Anti-sniping extension: adopt now or later.

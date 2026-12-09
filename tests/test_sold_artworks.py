@@ -336,7 +336,9 @@ def migration_module():
 
 def test_single_head_and_sql():
     script = ScriptDirectory.from_config(alembic_config())
-    assert script.get_heads() == [REVISION]
+    # Later migrations chain after this one; it must stay on the single line of history.
+    assert len(script.get_heads()) == 1
+    assert REVISION in {r.revision for r in script.walk_revisions()}
     assert script.get_revision(REVISION).down_revision == "a7d3c9e5b1f4"
     buffer = io.StringIO()
     command.upgrade(alembic_config(buffer), f"a7d3c9e5b1f4:{REVISION}", sql=True)
