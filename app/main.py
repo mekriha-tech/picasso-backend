@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
@@ -17,6 +17,7 @@ from app.admin_panel import bulk_routes
 from app.admin_panel import review_routes
 from app.admin_panel import user_routes
 from app.admin_panel import exhibition_routes
+from app.admin_panel import order_routes
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -73,15 +74,16 @@ app.include_router(catalogue.router, prefix=settings.API_V1_PREFIX, tags=["Catal
 app.include_router(testimonials.router, prefix=settings.API_V1_PREFIX, tags=["Testimonials"])
 app.include_router(exhibitions.router, prefix=settings.API_V1_PREFIX, tags=["Exhibitions"])
 app.include_router(login_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
-app.include_router(application_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
-app.include_router(artwork_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
+app.include_router(application_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
+app.include_router(artwork_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
 # artist_routes owns POST /users/{id}/reissue-password; register it before user_routes, whose
 # generic POST /users/{id}/{action} would otherwise swallow it.
-app.include_router(artist_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
-app.include_router(review_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
-app.include_router(bulk_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
-app.include_router(user_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
-app.include_router(exhibition_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False)
+app.include_router(artist_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
+app.include_router(review_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
+app.include_router(bulk_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
+app.include_router(user_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
+app.include_router(exhibition_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
+app.include_router(order_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
 
 @app.get("/health", tags=["Health"])
 async def health_check():

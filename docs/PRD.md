@@ -572,6 +572,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | POST | `/admin/applications/{id}/reject` | `{reason}` — emailed to the user |
 | GET/PATCH | `/admin/artworks` | Moderation |
 | HTML panel | `/admin/reviews*` | Artwork review queue: approve with listing type and price, or send back with a note (rule 10a). Both are audit logged. Not part of the JSON API |
+| HTML panel | `/admin/orders*` | Orders list with status filter and a "paid, needs refund" view, detail, mark fulfilled, cancel a pending order (both audit logged), CSV export. A reserved work with a pending order cannot be status-changed by hand. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | POST | `/admin/auctions/{id}/cancel` · `/admin/bids/{id}/retract` | Rules 14, 9 |
 | HTML panel | `/admin/artists*` | Admin-created artists (account + profile + photo + one-time temporary password), attach a profile to an existing buyer, reissue a temporary password. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | HTML panel | `/admin/artists/{artist_profile_id}/bulk-artworks*` | Bulk-add drafts from photos (12 per batch), review grid with per-row publish (rules 8, 10), CSV details import with preview. Not part of the JSON API; see `docs/API_REFERENCE.md` |

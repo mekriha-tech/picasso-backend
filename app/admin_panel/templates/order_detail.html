@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Order {{ o.order_number }}{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>{{ orders_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <p><a href="/admin/orders">&larr; Back to orders</a></p>
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <h1>Order {{ o.order_number }}</h1>
+  <p><strong>Status:</strong> <span class="badge">{{ o.status.value }}</span></p>
+  {% if r.needs_refund %}
+    <div class="error">
+      <p><strong>Paid, needs refund.</strong></p>
+      <ul>{% for reason in r.refund_reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+      <p>Refund this payment in the Razorpay dashboard ({{ r.payment.provider_payment_id if r.payment and r.payment.provider_payment_id else "see the payment events below" }}). Once it is refunded, the refund.processed webhook updates this order.</p>
+    </div>
+  {% endif %}
+
+  <h2>Ship to</h2>
+  <p><strong>Name:</strong> {{ o.shipping_name or "—" }}</p>
+  <p><strong>Phone:</strong> {{ o.shipping_phone or "—" }}</p>
+  <p><strong>Address:</strong> {{ format_address(o.shipping_address) or "—" }}</p>
+  <p><strong>Account:</strong> {{ r.buyer_name }} ({{ r.buyer_email }})</p>
+
+  <h2>Artwork and artist</h2>
+  <p><strong>Artwork:</strong> <a href="/admin/artworks/{{ r.artwork.id }}/edit">{{ r.artwork.title }}</a> (now {{ r.artwork.status.value }})</p>
+  <p><strong>Artist (to pay):</strong> {{ r.artist_name }} ({{ r.artist_email }})</p>
+
+  <h2>Payment</h2>
+  <p><strong>Amount:</strong> INR {{ money(o.amount) }}</p>
+  <p><strong>Payment status:</strong> {{ r.payment.status.value if r.payment else "none" }}</p>
+  <p><strong>Razorpay order id:</strong> {{ (r.payment.provider_ref if r.payment else None) or "—" }}</p>
+  <p><strong>Razorpay payment id:</strong> {{ (r.payment.provider_payment_id if r.payment else None) or "—" }}</p>
+
+  <h2>Actions</h2>
+  <p>
+    {% if o.status.value == "paid" %}<a href="/admin/orders/{{ o.id }}/confirm/fulfil">Mark fulfilled</a>{% endif %}
+    {% if o.status.value == "pending_payment" %}<a href="/admin/orders/{{ o.id }}/confirm/cancel">Cancel order</a>{% endif %}
+    {% if o.status.value not in ("paid", "pending_payment") %}None available for a {{ o.status.value }} order.{% endif %}
+  </p>
+
+  <h2>Timeline</h2>
+  <table>
+    <tr><th>Event</th><th>When</th></tr>
+    <tr><td>Created</td><td>{{ o.created_at }}</td></tr>
+    {% if o.paid_at %}<tr><td>Paid</td><td>{{ o.paid_at }}</td></tr>{% endif %}
+    {% if o.fulfilled_at %}<tr><td>Fulfilled</td><td>{{ o.fulfilled_at }}</td></tr>{% endif %}
+    {% if o.status.value in ("cancelled", "refunded") %}<tr><td>{{ o.status.value | capitalize }} (last updated)</td><td>{{ o.updated_at }}</td></tr>{% endif %}
+  </table>
+
+  <h2>Payment events</h2>
+  <table>
+    <tr><th>When</th><th>Event</th><th>Outcome</th><th>Details</th></tr>
+    {% for e in detail.events %}
+      <tr><td>{{ e.created_at }}</td><td>{{ e.event_type }}</td>
+          <td>{% if e.outcome.startswith("anomaly_") or e.outcome == "needs_refund" %}<span class="badge danger">{{ e.outcome }}</span>{% else %}{{ e.outcome }}{% endif %}</td>
+          <td>{{ e.detail or "" }}</td></tr>
+    {% else %}
+      <tr><td colspan="4">None.</td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>Admin actions</h2>
+  <table>
+    <tr><th>When</th><th>Action</th><th>By</th></tr>
+    {% for entry in detail.audit %}
+      <tr><td>{{ entry.created_at }}</td><td>{{ entry.action }}</td><td>{{ entry.actor_email }}</td></tr>
+    {% else %}
+      <tr><td colspan="3">None.</td></tr>
+    {% endfor %}
+  </table>
+{% endblock %}

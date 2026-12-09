@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Confirm{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>{{ orders_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <h1>Confirm: {{ label }}</h1>
+  <p>{{ label }} for order <strong>{{ o.order_number }}</strong> ({{ r.artwork.title }}, INR {{ money(o.amount) }}, status {{ o.status.value }})?</p>
+  <p>{{ consequence }}</p>
+  <form method="post" action="/admin/orders/{{ o.id }}/{{ action }}">
+    {{ csrf_field(request) }}
+    <button type="submit" class="danger">Yes, {{ label | lower }}</button>
+    <a href="/admin/orders/{{ o.id }}">Back</a>
+  </form>
+{% endblock %}

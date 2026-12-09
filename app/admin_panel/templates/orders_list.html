@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Orders{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>{{ orders_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <h1>Orders</h1>
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="get">
+    <select name="status">
+      {% for value, label in filters %}
+        <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+    <a href="/admin/orders/export.csv?status={{ status }}">Download CSV</a>
+  </form>
+  {% if status == NEEDS_REFUND %}
+    <p class="error">These orders have money with Razorpay that must go back to the buyer (or be looked at). Refund each in the Razorpay dashboard. Once it is refunded, Razorpay's refund.processed webhook marks the order refunded here and it leaves this list.</p>
+  {% endif %}
+  <p>{{ total }} order{{ "" if total == 1 else "s" }}</p>
+  <table>
+    <tr><th>Order</th><th>Date</th><th>Artwork</th><th>Artist (to pay)</th><th>Ship to</th><th>Account</th><th>Amount</th><th>Status</th><th>Razorpay payment</th></tr>
+    {% for r in rows %}
+      {% set o = r.order %}
+      <tr>
+        <td><a href="/admin/orders/{{ o.id }}">{{ o.order_number }}</a></td>
+        <td>{{ o.created_at }}</td>
+        <td><a href="/admin/artworks/{{ r.artwork.id }}/edit">{{ r.artwork.title }}</a></td>
+        <td>{{ r.artist_name }}<br>{{ r.artist_email }}</td>
+        <td>{{ o.shipping_name or "—" }}<br>{{ o.shipping_phone or "—" }}<br>{{ format_address(o.shipping_address) or "—" }}</td>
+        <td>{{ r.buyer_name }}<br>{{ r.buyer_email }}</td>
+        <td>INR {{ money(o.amount) }}</td>
+        <td><span class="badge">{{ o.status.value }}</span>{% for reason in r.refund_reasons %}<br><span class="badge danger">needs refund</span>{% endfor %}</td>
+        <td>{{ r.payment.provider_payment_id if r.payment and r.payment.provider_payment_id else "—" }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="9">No orders match.</td></tr>
+    {% endfor %}
+  </table>
+  {% if unlinked %}
+    <h2>Payment events that matched no order</h2>
+    <table>
+      <tr><th>When</th><th>Type</th><th>Outcome</th><th>Details</th></tr>
+      {% for e in unlinked %}
+        <tr><td>{{ e.created_at }}</td><td>{{ e.event_type }}</td><td>{{ e.outcome }}</td><td>{{ e.detail }}</td></tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+  <p>
+    {% if page > 1 %}<a href="{{ page_url(page - 1) }}">&larr; Previous</a>{% endif %}
+    Page {{ page }} of {{ pages }}
+    {% if page < pages %}<a href="{{ page_url(page + 1) }}">Next &rarr;</a>{% endif %}
+  </p>
+{% endblock %}

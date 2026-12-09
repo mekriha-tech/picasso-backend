@@ -8,6 +8,7 @@ from app.models.admin_audit_log import AdminAuditLog
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
+from app.models.order import Order, OrderStatus
 from app.models.user import User
 
 
@@ -17,6 +18,16 @@ class InvalidArtworkStatusError(Exception):
 
 class ArtworkNotPublishableError(Exception):
     pass
+
+
+class ArtworkHeldByOrderError(ArtworkNotPublishableError):
+    """The work is reserved for a buyer who has not paid yet; cancel that order instead."""
+
+
+HELD_BY_ORDER = (
+    "This artwork is reserved for a buyer who has not paid yet. "
+    "Cancel the pending order first (Orders), which releases the artwork."
+)
 
 
 class ArtworkGoneError(Exception):
@@ -235,6 +246,16 @@ async def set_artwork_status(
     if new_status in PUBLIC_ARTWORK_STATUSES:
         await check_publishable(db, artwork)
     status = ArtworkStatus(new_status)
+    if artwork.status == ArtworkStatus.reserved and status != ArtworkStatus.reserved:
+        # A hand edit would strand the buyer's checkout. Taken under the artwork lock, the same
+        # one every order change takes first.
+        pending = await db.execute(
+            select(Order.id).where(
+                Order.artwork_id == artwork.id, Order.status == OrderStatus.pending_payment
+            ).limit(1)
+        )
+        if pending.first() is not None:
+            raise ArtworkHeldByOrderError(HELD_BY_ORDER)
     action = _sale_action(artwork, status, sold_price)
     apply_status(artwork, status, sold_price=sold_price)
     if actor is not None and action is not None:
