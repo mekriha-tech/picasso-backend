@@ -153,6 +153,7 @@ def test_stored_values_are_escaped(panel):
     panel.set(ArtistProfile, pid, statement='</textarea><script>x()</script>',
               display_name='"><b>')
     r = panel.c.get(f"/admin/artists/{pid}/edit")
+    assert r.status_code == 200 and "&lt;script&gt;x()" in r.text
     assert "<script>x()" not in r.text and '"><b>' not in r.text
 
 
