@@ -1071,6 +1071,20 @@ from the JSON API above:
   - `GET /admin/artists` - artist profiles with account email, artwork count, and links to
     `/admin/artworks/new?artist_id=<profile id>` (preselects the artist) and to the bulk-upload page
     `/admin/artists/{artist_profile_id}/bulk-artworks`.
+  - `GET/POST /admin/artists/{artist_profile_id}/edit` (`multipart/form-data`) - edit an existing artist's
+    profile; linked from the artists list and the artist's user detail page. Fields: `display_name`,
+    `primary_medium`, `years_practising`, `statement`, `location`, with the same rules and messages as
+    `PATCH /me/artist-profile`; `photo` (replace/add, same pipeline and errors as "Add artist") or
+    `remove_photo` (not both: `Choose a new photo or remove the current one, not both.`). The replaced or
+    removed object is deleted after the save, only if it is one of this environment's own uploads. Never
+    changed here: `slug` (even when the display name changes), account email and full name, `website_url`,
+    `instagram`, `cover_image_url`. The email is shown read-only. The form carries `seen` (a hash of the
+    values it can overwrite): if the artist or another admin changed one meanwhile, `409`, nothing saved.
+    `422` field errors and `502`/`503` photo errors re-show the form with the typed text; nothing is saved.
+    Success redirects with `Profile saved.` (or `Nothing to change.`) and writes one audit row,
+    `artist_profile_edited: <changed field names>` (names only, never values; `photo` / `photo_removed`).
+    An artist who signs in with Google and has no photo gets their Google picture again at the next
+    Google sign-in, so removing a photo does not stick for them.
   - **Bulk artworks** (all under `/admin/artists/{artist_profile_id}/bulk-artworks`; also linked from
     `/admin/artworks`). Unknown artist redirects to `/admin/artists?error=`. POSTs need CSRF, are
     `multipart/form-data`, need `Content-Length` (`411`) and are size-limited (`413`) before parsing.

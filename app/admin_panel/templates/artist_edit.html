@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Edit artist — {{ profile.display_name }}{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>{{ orders_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <p><a href="/admin/artists">&larr; Back to artists</a></p>
+  <h1>Edit profile: {{ profile.display_name }}</h1>
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if stale %}<p><a href="/admin/artists/{{ profile.id }}/edit">Load the current version</a> (copy anything you typed first).</p>{% endif %}
+  {% if errors %}<p class="error">Please fix the highlighted fields. Nothing was saved. If you chose a photo, choose it again.</p>{% endif %}
+  <p><strong>Account email:</strong> {{ account.email }} (<a href="/admin/users/{{ account.id }}">account</a>)</p>
+  <p><strong>Public address:</strong> /artists/{{ profile.slug }} (never changes)</p>
+
+  <form class="form-grid" method="post" enctype="multipart/form-data" action="/admin/artists/{{ profile.id }}/edit">
+    {{ csrf_field(request) }}
+    <input type="hidden" name="seen" value="{{ seen }}">
+    <label>Display name (shown publicly)
+      <input type="text" name="display_name" value="{{ values.display_name }}" maxlength="200" required>
+      {% if errors.display_name %}<span class="field-error">{{ errors.display_name }}</span>{% endif %}
+    </label>
+    <label>Primary medium
+      <input type="text" name="primary_medium" value="{{ values.primary_medium }}" maxlength="200" required>
+      {% if errors.primary_medium %}<span class="field-error">{{ errors.primary_medium }}</span>{% endif %}
+    </label>
+    <label>Years practising
+      <input type="text" inputmode="numeric" name="years_practising" value="{{ values.years_practising }}">
+      {% if errors.years_practising %}<span class="field-error">{{ errors.years_practising }}</span>{% endif %}
+    </label>
+    <label>Statement (shown on the public artist page)
+      <textarea name="statement" rows="10">{{ values.statement }}</textarea>
+      {% if errors.statement %}<span class="field-error">{{ errors.statement }}</span>{% endif %}
+    </label>
+    <label>Location
+      <input type="text" name="location" value="{{ values.location }}" maxlength="200">
+      {% if errors.location %}<span class="field-error">{{ errors.location }}</span>{% endif %}
+    </label>
+
+    <h2>Profile photo</h2>
+    {% if account.avatar_url %}
+      <p><img src="{{ account.avatar_url }}" alt="Current profile photo" width="120" height="120" style="object-fit:cover"></p>
+      <label><input type="checkbox" name="remove_photo" value="1" style="width:auto"> Remove the current photo</label>
+    {% else %}
+      <p>No photo.</p>
+    {% endif %}
+    <label>{% if account.avatar_url %}Replace photo{% else %}Add photo{% endif %}
+      <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" {% if not storage_configured %}disabled{% endif %}>
+      {% if not storage_configured %}<span class="field-error">Image storage is not configured on this server, so photos are disabled.</span>{% endif %}
+      {% if errors.photo %}<span class="field-error">{{ errors.photo }}</span>{% endif %}
+      <small>JPEG, PNG or WebP, up to 15 MB. Location data is removed.</small>
+    </label>
+    <button type="submit">Save profile</button>
+  </form>
+{% endblock %}

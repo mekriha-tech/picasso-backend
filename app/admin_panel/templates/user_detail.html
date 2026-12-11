@@ -24,7 +24,8 @@
     {% endif %}
   </p>
   {% if detail.artist_profile %}
-    <p><strong>Artist profile:</strong> {{ detail.artist_profile.display_name }}</p>
+    <p><strong>Artist profile:</strong> {{ detail.artist_profile.display_name }}
+      &mdash; <a href="/admin/artists/{{ detail.artist_profile.id }}/edit">Edit profile</a></p>
     <p><strong>Artworks:</strong> {{ detail.artwork_count }}</p>
   {% endif %}
 
