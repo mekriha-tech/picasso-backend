@@ -17,6 +17,7 @@
         <td><a href="/admin/users/{{ a.user.id }}">{{ a.user.email }}</a></td>
         <td>{{ a.artwork_count }}</td>
         <td>
+          <a href="/admin/artists/{{ a.profile.id }}/edit">Edit profile</a> &middot;
           <a href="/admin/artworks/new?artist_id={{ a.profile.id }}">Add artwork</a> &middot;
           <a href="/admin/artists/{{ a.profile.id }}/bulk-artworks">Bulk upload</a>
         </td>

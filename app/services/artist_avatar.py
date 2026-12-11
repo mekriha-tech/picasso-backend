@@ -72,6 +72,20 @@ def owned_avatar_key(storage: ImageStorage, url: str | None) -> str | None:
     return key if storage.owns(key, url) else None
 
 
+async def delete_replaced_avatar(
+    storage: ImageStorage, previous_url: str | None, current_url: str | None
+) -> None:
+    """Best-effort removal of a photo that is no longer used, if it is one of ours. Call only
+    after the commit that stopped pointing at it."""
+    previous = owned_avatar_key(storage, previous_url)
+    if previous is None or previous == owned_avatar_key(storage, current_url):
+        return
+    try:
+        await storage_delete(storage, previous)
+    except Exception:
+        logger.warning("Could not delete previous avatar object %s", previous)
+
+
 async def store_artist_avatar(
     db: AsyncSession, storage: ImageStorage, user: User, data: bytes
 ) -> str:
@@ -81,7 +95,7 @@ async def store_artist_avatar(
     left exactly as it was. The previous object is deleted only after the commit succeeded, so a
     failure can never leave the user pointing at a deleted photo.
     """
-    previous = owned_avatar_key(storage, user.avatar_url)
+    previous_url = user.avatar_url
     avatar = await upload_avatar(storage, data)
     try:
         user.avatar_url = avatar.url
@@ -90,9 +104,5 @@ async def store_artist_avatar(
         await db.rollback()
         await discard_uploaded_avatar(storage, avatar)
         raise
-    if previous and previous != avatar.key:
-        try:
-            await storage_delete(storage, previous)
-        except Exception:
-            logger.warning("Could not delete previous avatar object %s", previous)
+    await delete_replaced_avatar(storage, previous_url, avatar.url)
     return avatar.url

@@ -582,6 +582,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | HTML panel | `/admin/orders*` | Orders list with status filter and a "paid, needs refund" view, detail, mark fulfilled, cancel a pending order (both audit logged), CSV export. A reserved work with a pending order cannot be status-changed by hand. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | POST | `/admin/auctions/{id}/cancel` · `/admin/bids/{id}/retract` | Rules 14, 9 |
 | HTML panel | `/admin/artists*` | Admin-created artists (account + profile + photo + one-time temporary password), attach a profile to an existing buyer, reissue a temporary password. Not part of the JSON API; see `docs/API_REFERENCE.md` |
+| HTML panel | `/admin/artists/{artist_profile_id}/edit` | Edit an existing artist's display name, primary medium, years practising, statement, location and photo (rules as `PATCH /me/artist-profile`). Slug, account email, website and Instagram are not touched. Refuses a stale form; audit logged. Not part of the JSON API |
 | HTML panel | `/admin/artists/{artist_profile_id}/bulk-artworks*` | Bulk-add drafts from photos (12 per batch), review grid with per-row publish (rules 8, 10), CSV details import with preview. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | CRUD | `/admin/exhibitions` · `/admin/testimonials` | Content. **Not built as JSON:** galleries are managed through the HTML admin panel (`/admin/exhibitions*`, see `docs/API_REFERENCE.md`); testimonials have no admin yet |
 
