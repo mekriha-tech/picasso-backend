@@ -3,6 +3,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from sqlalchemy import select, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
@@ -58,15 +59,35 @@ def artwork_card_dict(
     }
 
 
+def public_artwork_condition():
+    """SQL condition for "a visitor may see this artwork", over Artwork joined through
+    ArtistProfile to User: published/reserved/sold, and the artist's user account is active (a
+    deactivated user's profile and works disappear from every public surface; reactivating brings
+    them back)."""
+    return and_(Artwork.status.in_(PUBLIC_STATUSES), User.is_active.is_(True))
+
+
+def artist_publicly_visible_condition():
+    """SQL condition for "a visitor may see this artist", over ArtistProfile joined to User: the
+    account is active and at least one of their artworks is published, reserved or sold. Derived
+    on every query, never stored, so the first approval shows the artist and losing the last
+    public work hides them again. Studio and /me views do not use it."""
+    work = aliased(Artwork)  # its own FROM entry, so it also works inside an artwork query
+    has_public_work = (
+        select(work.id)
+        .where(work.artist_id == ArtistProfile.id, work.status.in_(PUBLIC_STATUSES))
+        .exists()
+    )
+    return and_(User.is_active.is_(True), has_public_work)
+
+
 def _public_artworks():
-    """Artworks a visitor may see, with their artist's slug and name. The one visibility rule:
-    published/reserved/sold, and the artist's user account is active (a deactivated user's profile
-    and works disappear from every public surface; reactivating brings them back)."""
+    """Artworks a visitor may see, with their artist's slug and name."""
     return (
         select(Artwork, ArtistProfile.slug, ArtistProfile.display_name)
         .join(ArtistProfile, Artwork.artist_id == ArtistProfile.id)
         .join(User, User.id == ArtistProfile.user_id)
-        .where(Artwork.status.in_(PUBLIC_STATUSES), User.is_active.is_(True))
+        .where(public_artwork_condition())
     )
 
 
@@ -277,17 +298,10 @@ def _artist_card_dict(artist: ArtistProfile, avatar_url: str | None) -> dict:
 async def list_artists(
     db: AsyncSession, *, limit: int = 24, cursor: str | None = None
 ) -> tuple[list[dict], str | None]:
-    has_published_artwork = (
-        select(Artwork.id)
-        .where(Artwork.artist_id == ArtistProfile.id)
-        .where(Artwork.status.in_(PUBLIC_STATUSES))
-        .exists()
-    )
     query = (
         select(ArtistProfile, User.avatar_url)
         .join(User, User.id == ArtistProfile.user_id)
-        .where(User.is_active.is_(True))
-        .where(has_published_artwork)
+        .where(artist_publicly_visible_condition())
     )
 
     if cursor:
@@ -335,7 +349,7 @@ async def get_artist_by_slug(
             select(ArtistProfile, User.avatar_url)
             .join(User, User.id == ArtistProfile.user_id)
             .where(ArtistProfile.slug == slug)
-            .where(User.is_active.is_(True))
+            .where(artist_publicly_visible_condition())
         )
     ).first()
     if found is None:

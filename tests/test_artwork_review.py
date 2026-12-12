@@ -283,7 +283,7 @@ def test_pending_work_is_never_public(h, api, me):
         featured = api.get("/api/v1/artworks/featured", headers=headers).json()
         assert featured == {"sale": [], "auction": [], "display": []}
         assert api.get("/api/v1/artists", headers=headers).json()["items"] == []
-        assert api.get("/api/v1/artists/artist-one", headers=headers).json()["works"] == []
+        assert api.get("/api/v1/artists/artist-one", headers=headers).status_code == 404
         assert api.get("/api/v1/exhibitions/room", headers=headers).json()["artworks"] == []
 
 
