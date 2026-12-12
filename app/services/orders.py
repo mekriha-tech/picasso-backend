@@ -38,6 +38,7 @@ from app.models.order import (
 )
 from app.models.user import User
 from app.services import artworks as artworks_service
+from app.services import notifications as notifications_service
 from app.services.pagination import decode_cursor, encode_cursor
 from app.services.payment_provider import (
     CURRENCY, PROVIDER_NAME, PaymentProvider, ProviderRejectedError, ProviderUnavailableError,
@@ -193,6 +194,7 @@ async def expire_order(db: AsyncSession, order_id: uuid.UUID, now: datetime | No
         await db.commit()  # nothing to change; release the locks
         return False
     _cancel(order, artwork)
+    await notifications_service.order_cancelled(db, order, artwork, expired=True)
     await db.commit()
     log.info("order %s expired unpaid; artwork released", order.order_number)
     return True
@@ -312,6 +314,7 @@ async def _reserve_and_create(
     ).scalars().all()
     for order in stale:
         _cancel(order, artwork)
+        await notifications_service.order_cancelled(db, order, artwork, expired=True)
     await db.flush()  # autoflush is off; the next query must see the cancellations
 
     mine = (
@@ -503,6 +506,7 @@ async def settle_captured_payment(
 
     if order.status == OrderStatus.pending_payment:
         mark_paid(order, artwork, now)
+        await notifications_service.order_paid(db, order, artwork)
         return SettleResult("paid", order)
     if order.status in (OrderStatus.paid, OrderStatus.fulfilled):
         return SettleResult("already_paid", order)
@@ -518,6 +522,7 @@ async def settle_captured_payment(
             and not await has_other_live_order(db, artwork.id, order.id)
         ):
             mark_paid(order, artwork, now)
+            await notifications_service.order_paid(db, order, artwork)
             return SettleResult("revived", order)
         return SettleResult("needs_refund", order)
     return SettleResult("ignored_refunded", order)  # a refunded order
@@ -550,12 +555,15 @@ async def apply_refund(
     graph = await lock_order_graph(db, order_id) if order_id else None
     if graph is None:
         return SettleResult("anomaly_unknown_refund")
-    _, order, payment = graph
+    artwork, order, payment = graph
     if refund_paise is None or refund_paise != to_paise(order.amount):
         return SettleResult("partial_refund_ignored", order)
+    newly_refunded = payment.status != PaymentStatus.refunded
     payment.status = PaymentStatus.refunded
     if order.status in (OrderStatus.paid, OrderStatus.fulfilled):
         order.status = OrderStatus.refunded
+    if newly_refunded:
+        await notifications_service.order_refunded(db, order, artwork)
     return SettleResult("refunded", order)
 
 
@@ -645,6 +653,7 @@ async def cancel_pending_order(
     _cancel(order, artwork)
     if actor is not None:
         await artworks_service.add_audit(db, actor, artwork, ACTION_ORDER_CANCELLED)
+    await notifications_service.order_cancelled(db, order, artwork)
     await db.commit()
     return order
 
@@ -665,6 +674,7 @@ async def fulfil_order(
     order.fulfilled_at = now or utcnow()
     if actor is not None:
         await artworks_service.add_audit(db, actor, artwork, ACTION_ORDER_FULFILLED)
+    await notifications_service.order_fulfilled(db, order, artwork)
     await db.commit()
     return order
 

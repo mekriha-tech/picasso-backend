@@ -398,6 +398,7 @@ CREATE TABLE notifications (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind            TEXT NOT NULL,           -- outbid | auction_won | application_approved | order_paid …
+  dedupe_key      TEXT,                    -- names the causing event (issue #88)
   title           TEXT NOT NULL,
   body            TEXT,
   link_url        TEXT,
@@ -406,6 +407,10 @@ CREATE TABLE notifications (
 );
 CREATE INDEX notifications_unread_idx ON notifications(user_id, created_at DESC)
   WHERE read_at IS NULL;
+-- Built (migration a9c4e1f7b3d2) plus:
+--   CREATE INDEX notifications_user_recent ON notifications (user_id, created_at DESC, id DESC);
+--   CREATE UNIQUE INDEX notifications_dedupe ON notifications (user_id, dedupe_key)
+--     WHERE dedupe_key IS NOT NULL;
 
 CREATE TABLE audit_log (
   id              BIGSERIAL PRIMARY KEY,
@@ -528,7 +533,16 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | GET | `/me/orders` · `/me/orders/{id}` | Orders tab |
 | GET/POST/DELETE | `/me/wishlist` · `/me/wishlist/{artwork_id}` | Wishlist toggle. Built: POST idempotent `200 {artwork_id, in_wishlist}`, DELETE idempotent `204`, GET cursor-paginated newest-added first; 500 items per user (`409 Your wishlist is full`); only publicly visible works can be added (`404 Artwork not found`). `in_wishlist` on every card reflects the signed-in caller. |
 | GET/PATCH | `/me/profile` | Profile tab |
-| GET | `/me/notifications` · POST `/me/notifications/read` | Outbid alerts etc. |
+| GET | `/me/notifications` · POST `/me/notifications/read` | In-app notifications (issue #88). GET cursor-paginated newest first, `{items: [{id, kind, title, body, link_url, read_at, created_at}], next_cursor, unread_count}`. POST `{ids?: [...]}` marks the caller's own rows read (no `ids` = all), `204` |
+
+**Notification events** (issue #88). In-app only; email and WhatsApp are issue #90. One service function creates them, in the same transaction as the event, and a retried request or webhook never creates a second one.
+
+| Who | When | `link_url` |
+| --- | --- | --- |
+| Applicant | application approved; rejected (with the reason) | `/studio`; `/become-an-artist` |
+| Artist | a submitted work approved and published, or sent back | `/studio/artworks/{id}` |
+| Artist | her work sold (paid order). No buyer details | `/studio/orders` |
+| Buyer | order paid, fulfilled, cancelled (admin or unpaid expiry), refunded (full) | `/orders/{id}` |
 
 ### 4.5 Checkout
 | Method | Path | Notes |

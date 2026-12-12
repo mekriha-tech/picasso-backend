@@ -17,6 +17,7 @@ from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ListingType, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
 from app.services import image_processing
+from app.services import notifications as notifications_service
 from app.services.slugs import generate_unique_slug
 from app.services.storage import (
     ImageStorage,
@@ -375,6 +376,8 @@ async def claim_application(db: AsyncSession, application: ArtistApplication, ad
 
 
 async def approve_application(db: AsyncSession, application: ArtistApplication, admin: User) -> ArtistProfile:
+    # Locked and re-read, so two clicks decide (and notify) once.
+    await db.refresh(application, with_for_update=True)
     if application.status not in (ApplicationStatus.submitted, ApplicationStatus.under_review):
         raise ApplicationNotEditableError("Only a submitted or under-review application can be approved.")
 
@@ -432,6 +435,7 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
     result = await db.execute(select(User).where(User.id == application.user_id))
     user = result.scalars().first()
     user.artist_status = ArtistStatus.approved
+    await notifications_service.application_approved(db, application.id, application.user_id)
 
     try:
         await db.commit()
@@ -448,6 +452,7 @@ async def reject_application(
     db: AsyncSession, application: ArtistApplication, admin: User, reason: str,
     storage: ImageStorage | None = None,
 ) -> ArtistApplication:
+    await db.refresh(application, with_for_update=True)
     if application.status not in (ApplicationStatus.submitted, ApplicationStatus.under_review):
         raise ApplicationNotEditableError("Only a submitted or under-review application can be rejected.")
 
@@ -470,6 +475,7 @@ async def reject_application(
             _clear_stored_fields(work)
             work.image_url = ""
 
+    await notifications_service.application_rejected(db, application.id, application.user_id, reason)
     await db.commit()
     await db.refresh(application)
     await cleanup_stored_files(db, dropped, storage)

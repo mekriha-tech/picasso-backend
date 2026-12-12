@@ -10,6 +10,7 @@ from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
 from app.models.order import Order, OrderStatus
 from app.models.user import User
+from app.services import notifications as notifications_service
 
 
 class InvalidArtworkStatusError(Exception):
@@ -257,9 +258,15 @@ async def set_artwork_status(
         if pending.first() is not None:
             raise ArtworkHeldByOrderError(HELD_BY_ORDER)
     action = _sale_action(artwork, status, sold_price)
+    was_in_review = artwork.status == ArtworkStatus.pending_review
     apply_status(artwork, status, sold_price=sold_price)
     if actor is not None and action is not None:
         await add_audit(db, actor, artwork, action)
+    # Deciding a submitted work by hand is the same decision as in the review queue.
+    if was_in_review and status == ArtworkStatus.published:
+        await notifications_service.artwork_approved(db, artwork)
+    elif was_in_review and status == ArtworkStatus.draft:
+        await notifications_service.artwork_sent_back(db, artwork)
     await db.commit()
     await db.refresh(artwork)
     return artwork
