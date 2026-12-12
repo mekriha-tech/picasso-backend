@@ -59,6 +59,7 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 - **10c.** While `pending_review`, the artist cannot edit the work or its photos. She can withdraw or delete it.
 - **10d.** *Approved* means ever published, and unlisting does not undo it. The artist cannot delete an approved work or add, delete, reorder or re-pick its photos, and can edit only the description. She can unlist and republish it.
 - **10e.** Admins keep full control, including publishing directly (bulk add, edit page, status change).
+- **10f.** An artist is public only while their account is active and at least one of their artworks is `published`, `reserved` or `sold` (owner decision, issue #86). Approving the application creates the profile but does not publish it; the first approved artwork publishes the work and the artist together, and unlisting or removing the last public work hides the artist again. Until then the artist is absent from the directory and `/artists/{slug}` is `404`. Derived from artworks on each request, not stored. The artist's own `/me` and Studio views are unaffected. The rule applies to every artist, however the profile was created.
 
 **Auctions**
 11. `starts_at < ends_at`. `reserve_price > 0`.
@@ -505,7 +506,7 @@ The `user` object returned by register, login, google and password change/set, a
 | GET | `/artworks` | Filters: `listing_type`, `category`, `artist_id`, `min_price`, `max_price`, `q`, `sort=newest\|price_asc\|price_desc\|ending_soon`. Only `status IN ('published','reserved','sold')` |
 | GET | `/artworks/{slug}` | Full detail incl. images, artist summary, and embedded auction (current bid, bid count, `ends_at`) |
 | GET | `/artworks/featured` | Powers the home page: returns `{sale: [...3], auction: [...3], display: [...3]}` in one call |
-| GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works. Both include the artist's nullable `avatar_url` |
+| GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works. Only publicly visible artists (rule 10f); others are absent / `404`. Both include the artist's nullable `avatar_url` |
 | GET | `/exhibitions` · `/exhibitions/{slug}` | VR gallery listings. Each gallery has a `viewer_kind` (`vendor_embed` returns `vr_tour_url`; `first_party` returns `artworks[]` ordered by `wall_position`, and the frontend builds buy links from artwork `slug`). Ordered by `sort_order`; subject to the logged-out teaser. Detail in `docs/API_REFERENCE.md` |
 | GET | `/testimonials` | Home page |
 
