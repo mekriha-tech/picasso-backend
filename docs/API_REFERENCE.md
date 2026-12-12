@@ -1163,6 +1163,33 @@ from the JSON API above:
     published, reserved or sold artwork to be published.
   - `GET/POST /admin/exhibitions/{id}/delete` - confirmation page, then hard delete (artworks are
     untouched).
+  - **Send notification** (issue #100), an admin message to chosen users, in-app only:
+    - `GET /admin/notifications` (optional `?page=`) - the compose form and the history of sent
+      messages (time, sender, title, message, link, recipient group and count), 25 per page.
+    - `POST /admin/notifications/compose` - searches active users by name or email (first 25) and
+      keeps what was typed and ticked. Sends nothing.
+    - `POST /admin/notifications/preview` - validates and shows the text, the recipient count (and
+      the names when picked individually) and a send token. Sends nothing.
+    - `POST /admin/notifications/send` - revalidates, then `303` back to the page with a notice.
+      One token sends at most once, so a double submit or a refresh is refused. In one transaction:
+      a history row (`admin_messages`), one notification per recipient and an audit row
+      `notification_sent`.
+    - Fields: `title` (1 to 100 characters), `message` (1 to 500, plain text), `link` (optional,
+      at most 500), `audience` = `everyone` | `artists` (has an artist profile) | `collectors` (no
+      artist profile, so admins without one are included) | `selected` (`user_ids`, at most 500).
+      Only active accounts receive it; groups are resolved at send time, so the sent count can
+      differ from the previewed one.
+    - `link` must be a path on canvico.com: it starts with a single `/` and has only URL characters
+      (no spaces, backslashes or non-ASCII), no `//`, `.` or `..` segments and no encoded slash or
+      backslash in the path. External and protocol-relative URLs are refused, as is `/` alone
+      (the notifications page does not follow it).
+    - Refusals are `422` with fixed copy: `Enter a title.`, `The title can be at most 100
+      characters.`, `Enter a message.`, `The message can be at most 500 characters.`, `The link
+      must be a page on canvico.com that starts with a single "/", for example /explore. Leave it
+      empty for no link.`, `The link can be at most 500 characters.`, `Choose who to send to.`,
+      `Pick at least one user.`, `Pick at most 500 users, or send to a group.`, `There are no
+      active users in that selection.`, `Preview the message again before sending.` A reused token
+      redirects with `This message was already sent. Nothing was sent again.`
   - **CSRF:** every POST form in the panel (except login) carries a `csrf_token` hidden field tied
     to the session cookie; a missing or wrong token gets `403`.
 
@@ -1474,9 +1501,10 @@ Newest first. `limit` default 24, max 100. `400 {"detail": "Invalid cursor"}`.
   "unread_count": 1 }
 ```
 `unread_count` counts all of the caller's unread notifications, not just this page (use it for the
-badge; `?limit=1` is enough). `body` and `link_url` are nullable in the type, though every event
-below sets both. `title` and `body` are plain text (they contain user-entered titles and admin
-notes: do not render as HTML).
+badge; `?limit=1` is enough). `body` and `link_url` are nullable in the type. Every event below sets
+both, except `admin_message`, whose `link_url` is `null` when the admin gave no link. `title` and
+`body` are plain text (they contain user-entered titles and admin text: do not render as HTML). An
+`admin_message` body may contain `\n` line breaks.
 
 #### `POST /api/v1/me/notifications/read`
 
@@ -1504,6 +1532,7 @@ time a row was read.
 | `order_cancelled` | buyer | admin cancels, or the payment window expires | `Your order was cancelled` / `Order {number} for “{title}” was cancelled.` (expiry: `... was cancelled because payment was not completed in time.`) | `/orders/{id}` |
 | `question_answered` | the user who asked | admin replies | `Your question was answered` / `Open your questions to read the reply.` | `/questions` |
 | `order_refunded` | buyer | full `refund.processed` | `Your payment was refunded` / `The payment for order {number} (“{title}”) has been refunded.` | `/orders/{id}` |
+| `admin_message` | the users the admin chose (issue #100) | admin sends from the panel | written by the admin: title up to 100 characters, body up to 500 | an internal path, or `null` |
 
 No notification for: a checkout that never started because Razorpay failed (the buyer already got
 the error), a partial refund, or an admin publishing a work the artist never submitted (bulk add,

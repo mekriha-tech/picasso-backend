@@ -174,6 +174,19 @@ async def question_answered(db: AsyncSession, question_id: uuid.UUID, user_id: u
     )
 
 
+# ---- admin messages (issue #100) ----
+
+async def admin_message(
+    db: AsyncSession, message_id: uuid.UUID, user_id: uuid.UUID, *, title: str, body: str,
+    link_url: str | None,
+) -> None:
+    """The admin writes the wording; app.services.admin_messages picks the recipients."""
+    await notify(
+        db, user_id, "admin_message", title=title, body=body, link_url=link_url,
+        dedupe_key=f"admin_message:{message_id}",
+    )
+
+
 # ---- reading ----
 
 def _as_utc(value: datetime | None) -> datetime | None:

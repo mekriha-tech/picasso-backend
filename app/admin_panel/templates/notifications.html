@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Send notification{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a><a href="/admin/notifications">Send notification</a>{{ orders_link(request) }}{{ questions_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <h1>Send notification</h1>
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <p>Shown on the recipient's notifications page. No email or WhatsApp is sent.</p>
+
+  <form method="post" action="/admin/notifications/preview" class="form-grid">
+    {{ csrf_field(request) }}
+    <label>Title (up to {{ limits.MAX_TITLE_LENGTH }} characters)<br>
+      <input type="text" name="title" value="{{ f.title }}" maxlength="{{ limits.MAX_TITLE_LENGTH }}" required></label>
+    <label>Message (up to {{ limits.MAX_BODY_LENGTH }} characters, plain text; line breaks are not shown to recipients)<br>
+      <textarea name="message" rows="5" maxlength="{{ limits.MAX_BODY_LENGTH }}" required>{{ f.message }}</textarea></label>
+    <label>Link (optional, a page on canvico.com such as /explore)<br>
+      <input type="text" name="link" value="{{ f.link }}" maxlength="{{ limits.MAX_LINK_LENGTH }}"></label>
+
+    <fieldset>
+      <legend>Recipients (active accounts only)</legend>
+      {% for value, text in [("everyone", "Everyone"), ("artists", "Artists (with an artist profile)"), ("collectors", "Collectors (no artist profile, admins included)"), ("selected", "Only the users ticked below")] %}
+        <div><input type="radio" name="audience" id="audience-{{ value }}" value="{{ value }}" {% if f.audience == value %}checked{% endif %}>
+          <label for="audience-{{ value }}" style="display:inline">{{ text }}</label></div>
+      {% endfor %}
+      <p>
+        <input type="search" name="q" value="{{ f.q }}" placeholder="Search name or email">
+        <button type="submit" formaction="/admin/notifications/compose" formnovalidate>Search users</button>
+      </p>
+      {% for u in picked %}
+        <div><input type="checkbox" name="user_ids" value="{{ u.id }}" checked> {{ u.full_name }} ({{ u.email }})</div>
+      {% endfor %}
+      {% for u in found %}
+        <div><input type="checkbox" name="user_ids" value="{{ u.id }}"> {{ u.full_name }} ({{ u.email }})</div>
+      {% endfor %}
+      {% if f.q.strip() and not matches %}<p>No active users match.</p>{% endif %}
+      {% if more %}<p>Showing the first {{ limits.SEARCH_LIMIT }} matches. Search more precisely to find others.</p>{% endif %}
+    </fieldset>
+    <p><button type="submit">Preview</button></p>
+  </form>
+
+  <h2>Sent</h2>
+  <table>
+    <tr><th>When</th><th>By</th><th>Title</th><th>Message</th><th>Link</th><th>Recipients</th></tr>
+    {% for m in rows %}
+      <tr>
+        <td>{{ m.created_at.strftime("%Y-%m-%d %H:%M") }} UTC</td>
+        <td>{{ m.sender_email }}</td>
+        <td>{{ m.title }}</td>
+        <td style="white-space: pre-wrap">{{ m.body }}</td>
+        <td>{{ m.link_url or "" }}</td>
+        <td>{{ labels[m.audience] }} ({{ m.recipient_count }})</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6">Nothing sent yet.</td></tr>
+    {% endfor %}
+  </table>
+  {% if pages > 1 %}
+    <p>
+      {% if page > 1 %}<a href="/admin/notifications?page={{ page - 1 }}">&larr; Newer</a>{% endif %}
+      Page {{ page }} of {{ pages }}
+      {% if page < pages %}<a href="/admin/notifications?page={{ page + 1 }}">Older &rarr;</a>{% endif %}
+    </p>
+  {% endif %}
+{% endblock %}

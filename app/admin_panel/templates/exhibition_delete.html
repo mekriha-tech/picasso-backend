@@ -2,7 +2,7 @@
 {% block title %}Delete gallery{% endblock %}
 {% block body %}
   <nav>
-    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>{{ orders_link(request) }}{{ questions_link(request) }}
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a><a href="/admin/notifications">Send notification</a>{{ orders_link(request) }}{{ questions_link(request) }}
     <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
   </nav>
   <h1>Delete gallery</h1>
