@@ -412,6 +412,19 @@ CREATE INDEX notifications_unread_idx ON notifications(user_id, created_at DESC)
 --   CREATE UNIQUE INDEX notifications_dedupe ON notifications (user_id, dedupe_key)
 --     WHERE dedupe_key IS NOT NULL;
 
+CREATE TABLE admin_messages (              -- issue #100 (migration d8f1b3a5c7e9)
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),  -- the send token: sends once
+  sender_id       UUID REFERENCES users(id) ON DELETE SET NULL,
+  sender_email    TEXT NOT NULL,
+  title           TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
+  body            TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 500),
+  link_url        TEXT,                    -- internal app path only
+  audience        TEXT NOT NULL CHECK (audience IN ('everyone','artists','collectors','selected')),
+  recipient_count INTEGER NOT NULL CHECK (recipient_count > 0),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX admin_messages_recent ON admin_messages (created_at DESC, id DESC);
+
 CREATE TABLE questions (                   -- issue #89 (migration b5d8f2a6c9e3)
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -612,6 +625,7 @@ One answer per question; a follow-up is a new question.
 | POST | `/admin/applications/{id}/approve` | Runs rule 5 in one transaction |
 | POST | `/admin/applications/{id}/reject` | `{reason}` — emailed to the user |
 | GET/PATCH | `/admin/artworks` | Moderation |
+| HTML panel | `/admin/notifications*` | Send notification (issue #100): title (100), message (500), optional internal link; to everyone, artists (have an artist profile), collectors (no artist profile) or picked users; active accounts only. Preview with recipient count, then send once. History and audit row. Kind `admin_message`, through the notification service; in-app only (email/WhatsApp: #90). Not part of the JSON API |
 | HTML panel | `/admin/questions*` | User questions (issue #89): list filtered by status, detail (name, email, phone if known, artwork), reply once (notifies the user) or close without a reply. Nav badge with the open count. Not part of the JSON API |
 | HTML panel | `/admin/reviews*` | Artwork review queue: approve with listing type and price, or send back with a note (rule 10a). Both are audit logged. Not part of the JSON API |
 | HTML panel | `/admin/orders*` | Orders list with status filter and a "paid, needs refund" view, detail, mark fulfilled, cancel a pending order (both audit logged), CSV export. A reserved work with a pending order cannot be status-changed by hand. Not part of the JSON API; see `docs/API_REFERENCE.md` |

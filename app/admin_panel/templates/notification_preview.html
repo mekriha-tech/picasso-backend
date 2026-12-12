@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Preview notification{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a><a href="/admin/notifications">Send notification</a>{{ orders_link(request) }}{{ questions_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <h1>Preview</h1>
+  <p>Nothing has been sent yet.</p>
+  <table>
+    <tr><th>Title</th><td>{{ draft.title }}</td></tr>
+    <tr><th>Message</th><td>{{ draft.body }}</td></tr>
+    <tr><th>Link</th><td>{{ draft.link_url or "No link" }}</td></tr>
+    <tr><th>Recipients</th><td>{{ label }}: <strong>{{ count }}</strong> active user{{ "" if count == 1 else "s" }}</td></tr>
+  </table>
+  {% if skipped %}<p>{{ skipped }} picked account{{ " is" if skipped == 1 else "s are" }} deactivated and will be skipped.</p>{% endif %}
+  {% if draft.audience == "selected" %}
+    <ul>{% for u in users %}<li>{{ u.full_name }} ({{ u.email }})</li>{% endfor %}</ul>
+  {% endif %}
+  <form method="post" action="/admin/notifications/send">
+    {{ csrf_field(request) }}
+    <input type="hidden" name="send_id" value="{{ send_id }}">
+    <input type="hidden" name="title" value="{{ f.title }}">
+    <input type="hidden" name="message" value="{{ f.message }}">
+    <input type="hidden" name="link" value="{{ f.link }}">
+    <input type="hidden" name="audience" value="{{ f.audience }}">
+    <input type="hidden" name="q" value="{{ f.q }}">
+    {% for id in f.user_ids %}<input type="hidden" name="user_ids" value="{{ id }}">{% endfor %}
+    <button type="submit">Send to {{ count }} user{{ "" if count == 1 else "s" }}</button>
+    <button type="submit" formaction="/admin/notifications/compose">Back to edit</button>
+  </form>
+{% endblock %}

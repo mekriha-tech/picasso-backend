@@ -19,6 +19,7 @@ from app.admin_panel import user_routes
 from app.admin_panel import exhibition_routes
 from app.admin_panel import order_routes
 from app.admin_panel import question_routes
+from app.admin_panel import notification_routes
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -89,6 +90,7 @@ app.include_router(user_routes.router, prefix="/admin", tags=["Admin Panel"], in
 app.include_router(exhibition_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
 app.include_router(order_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
 app.include_router(question_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
+app.include_router(notification_routes.router, prefix="/admin", tags=["Admin Panel"], include_in_schema=False, dependencies=[Depends(order_routes.load_nav_counts)])
 
 @app.get("/health", tags=["Health"])
 async def health_check():
