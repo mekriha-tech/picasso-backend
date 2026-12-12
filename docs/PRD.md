@@ -72,7 +72,7 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 
 **Orders**
 18. An order is created either by a fixed-price purchase (`source = 'direct'`) or by a won auction (`source = 'auction'`).
-19. A fixed-price purchase locks the artwork: `artworks.status = 'reserved'` until payment succeeds (→ `sold`) or the payment window expires (→ back to `published`).
+19. A fixed-price purchase locks the artwork: `artworks.status = 'reserved'` until payment succeeds (→ `sold`) or the payment window expires (→ back to `published`). A deactivated artist's works cannot be bought: checkout (including resuming a pending order) answers as for an unknown artwork, and a late payment is not revived but needs a refund. A payment captured on a still-pending order is recorded as paid.
 20. When an artwork is `sold`, it flips to `listing_type = 'display'` with `sold = true` and `sold_price` set, which is exactly how the "Sold" card in the design renders. `sold_at` is recorded and `price` cleared; `sold_price` defaults to the listed price (an admin may enter the amount paid; it stays empty for a work that never had a price). Moving a work out of `sold` corrects a mistaken sale: the earlier listing type and price are restored and the sale fields cleared (issue #63).
 
 ---
@@ -342,7 +342,7 @@ CREATE TABLE payment_events (
 
 - **Payment window: 30 minutes** (`PAYMENT_WINDOW`, rule 19). `expire_unpaid_orders` runs every 5 minutes in-process (Postgres advisory lock; the job is idempotent under row locks), and expiry also happens lazily when an artwork or the buyer's orders are read or purchased.
 - **State machine:** `pending_payment` -> `paid` (capture confirmed, artwork `sold` through rule 20 with `sold_price` = amount charged) -> `fulfilled` (admin). `pending_payment` -> `cancelled` (expiry or admin). `paid`/`fulfilled` -> `refunded` (full `refund.processed`; the artwork stays `sold`, the admin decides whether to relist it).
-- **Late payment:** a capture on an order already cancelled by expiry revives it (re-reserved, paid, sold) if the artwork is still `published` for sale with no live order. Otherwise the order stays `cancelled` and the captured payment is the "paid, needs refund" case: `orders.status = 'cancelled' AND payments.status = 'captured'`. The owner refunds in the Razorpay dashboard; `refund.processed` then sets the payment `refunded` and the order leaves the list.
+- **Late payment:** a capture on an order already cancelled by expiry revives it (re-reserved, paid, sold) if the artwork is still `published` for sale, its artist is active and there is no live order. Otherwise the order stays `cancelled` and the captured payment is the "paid, needs refund" case: `orders.status = 'cancelled' AND payments.status = 'captured'`. The owner refunds in the Razorpay dashboard; `refund.processed` then sets the payment `refunded` and the order leaves the list.
 - **Capture:** the Razorpay account must have payment capture set to **automatic**. The backend never captures; an `authorized` payment is treated as not paid yet.
 
 ### 3.8 wishlists, exhibitions, testimonials, notifications
