@@ -10,3 +10,4 @@ from app.models.admin_audit_log import AdminAuditLog
 from app.models.exhibition import Exhibition, ExhibitionArtwork
 from app.models.order import Order, Payment, PaymentEvent
 from app.models.wishlist_item import WishlistItem
+from app.models.notification import Notification

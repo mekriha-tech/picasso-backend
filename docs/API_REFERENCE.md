@@ -18,7 +18,7 @@ Status legend: ✅ implemented & deployed · 🚧 not built yet · ⚠️ implem
 
 Auth (including login), the artist-application submission flow, the admin approval flow
 (JSON + an HTML admin panel), and the public catalogue (artworks + artists browsing) all exist
-and are deployed, as are the public VR galleries (`/exhibitions`). Fixed-price checkout (orders, Razorpay) is built (see "Checkout and orders" in section 3). The wishlist (heart) is built (`/me/wishlist*`, see "Wishlist" in section 3). There is still
+and are deployed, as are the public VR galleries (`/exhibitions`). Fixed-price checkout (orders, Razorpay) is built (see "Checkout and orders" in section 3). The wishlist (heart) is built (`/me/wishlist*`, see "Wishlist" in section 3). In-app notifications are built (`/me/notifications`, see "Notifications" in section 3). There is still
 no auction or notification model/endpoint in the codebase.
 
 | Method | Path | Status |
@@ -64,6 +64,8 @@ no auction or notification model/endpoint in the codebase.
 | *JSON `/api/v1/admin/exhibitions` CRUD* | galleries are managed in the HTML panel only | 🚧 not built |
 | GET | `/api/v1/me/wishlist` | ✅ (see "Wishlist" in §3) |
 | POST/DELETE | `/api/v1/me/wishlist/{artwork_id}` | ✅ (see "Wishlist" in §3) |
+| GET | `/api/v1/me/notifications` | ✅ (see "Notifications" in §3) |
+| POST | `/api/v1/me/notifications/read` | ✅ (see "Notifications" in §3) |
 | *everything else in PRD §4.3–§4.9* | auctions, studio auctions/orders/exhibitions tabs | 🚧 not built |
 
 Login is real now: `POST /auth/login` with `{email, password}` returns the same shape as
@@ -1408,6 +1410,60 @@ response carries `Cache-Control: private, no-store`.
   Works that are no longer publicly visible are left out (they stay on the list and reappear if
   they become public again). `teaser` is always `false` (kept so the type matches `/artworks`).
 
+### Notifications (`/me/notifications`, Bearer auth, issue #88)
+
+In-app only (no email or WhatsApp yet). Every endpoint needs a valid access token
+(`401 {"detail": "Not authenticated"}`; `403 {"detail": "password_change_required"}` while
+`must_change_password`), is scoped to the caller, and answers with `Cache-Control: private, no-store`.
+There is no push channel: poll, or refetch on navigation.
+
+#### `GET /api/v1/me/notifications?limit=&cursor=`
+
+Newest first. `limit` default 24, max 100. `400 {"detail": "Invalid cursor"}`.
+```json
+{ "items": [ {
+      "id": "0b7e...", "kind": "order_paid", "title": "Payment received",
+      "body": "Your order CNV-2026-7K3QX9HM for “Niyantran” is confirmed.",
+      "link_url": "/orders/5d1c...", "read_at": null,
+      "created_at": "2026-12-12T18:06:48.404123Z" } ],
+  "next_cursor": null,
+  "unread_count": 1 }
+```
+`unread_count` counts all of the caller's unread notifications, not just this page (use it for the
+badge; `?limit=1` is enough). `body` and `link_url` are nullable in the type, though every event
+below sets both. `title` and `body` are plain text (they contain user-entered titles and admin
+notes: do not render as HTML).
+
+#### `POST /api/v1/me/notifications/read`
+
+```json
+{ "ids": ["0b7e...", "91aa..."] }
+```
+`204`, no body. No body, `{}` or `{"ids": null}` marks **all** of the caller's notifications read;
+`{"ids": []}` marks none. Ids that are unknown or belong to someone else are ignored. At most 500
+ids; any other field, or a non-UUID id, is `422` and nothing changes. `read_at` keeps the first
+time a row was read.
+
+#### What creates a notification
+
+`kind` is an open set: show `title`/`body` and follow `link_url` for a kind you do not know.
+
+| `kind` | Recipient | When | `title` / `body` | `link_url` |
+| --- | --- | --- | --- | --- |
+| `application_approved` | applicant | admin approves | `Your artist application was approved` / `You can now use your Artist Studio.` | `/studio` |
+| `application_rejected` | applicant | admin rejects | `Your artist application was not approved` / the rejection reason | `/become-an-artist` |
+| `artwork_approved` | artist | a **submitted** work (`pending_review`) is published | `Your artwork is now live` / `“{title}” was approved and published.` | `/studio/artworks/{id}` |
+| `artwork_sent_back` | artist | a submitted work goes back to draft | `Your artwork was sent back` / `“{title}” needs changes: {note}`, or `“{title}” was returned to draft.` when there is no note (admin status change) | `/studio/artworks/{id}` |
+| `artwork_sold` | artist | the order is paid (no buyer details) | `Your artwork has sold` / `“{title}” was sold (order {number}). We will handle shipping and your payment.` | `/studio/orders` |
+| `order_paid` | buyer | payment captured (including a late payment that revives the order) | `Payment received` / `Your order {number} for “{title}” is confirmed.` | `/orders/{id}` |
+| `order_fulfilled` | buyer | admin marks it shipped | `Your order has been shipped` / `Order {number} for “{title}” is on its way.` | `/orders/{id}` |
+| `order_cancelled` | buyer | admin cancels, or the payment window expires | `Your order was cancelled` / `Order {number} for “{title}” was cancelled.` (expiry: `... was cancelled because payment was not completed in time.`) | `/orders/{id}` |
+| `order_refunded` | buyer | full `refund.processed` | `Your payment was refunded` / `The payment for order {number} (“{title}”) has been refunded.` | `/orders/{id}` |
+
+No notification for: a checkout that never started because Razorpay failed (the buyer already got
+the error), a partial refund, or an admin publishing a work the artist never submitted (bulk add,
+direct publish).
+
 ---
 
 ## 4. Priority build plan
@@ -1458,7 +1514,7 @@ for what's actually done and for the Bearer-auth gap above.
 20. `expire_unpaid_orders` job
 
 ### Phase 6 — Everything else
-21. `/me/bids`, `/me/orders`, `/me/wishlist` ✅ done, `/me/profile`, `/me/notifications`
+21. `/me/bids`, `/me/orders`, `/me/wishlist` ✅ done, `/me/profile`, `/me/notifications` ✅ done
 22. `/exhibitions` ✅ done (`/testimonials` is done too)
 23. Remaining notification jobs (outbid, ending-soon reminders)
 
