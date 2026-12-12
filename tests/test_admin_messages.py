@@ -384,3 +384,60 @@ def test_history_is_paginated(env, panel, monkeypatch):
     first, second = env.c.get(PAGE).text, env.c.get(PAGE, params={"page": 2}).text
     assert "Beta note" in first and "Alpha note" not in first
     assert "Alpha note" in second and "Beta note" not in second
+
+
+# ---------------------------------------------------------------- from the Artists list
+
+NOT_AVAILABLE = "That account is deactivated or does not exist, so nobody was picked."
+
+
+def artist_row(html, name):
+    return next(row for row in html.split("<tr>") if name in row)
+
+
+def test_artists_list_links_each_active_artist_to_a_prefilled_form(env, panel):
+    row = artist_row(env.c.get("/admin/artists").text, "Elena Frost")
+    link = f'<a href="{PAGE}?to={env.artist_uid}">Send notification</a>'
+    assert link in row
+    assert row.index("Bulk upload") < row.index(link)
+
+
+def test_artists_list_has_no_link_for_a_deactivated_artist(env, panel, people):
+    html = env.c.get("/admin/artists").text
+    row = artist_row(html, "Rohan Das")
+    assert f"?to={env.other_artist_uid}" not in html
+    assert "Send notification (account deactivated)" in row
+
+
+def test_opening_the_link_picks_only_that_artist_and_sends_nothing(env, panel):
+    env.user("Someone Else")
+    page = env.c.get(PAGE, params={"to": str(env.artist_uid)}).text
+    assert re.findall(r'name="user_ids" value="([^"]+)"([^>]*)>', page) == [
+        (str(env.artist_uid), " checked")
+    ]
+    assert re.search(r'value="selected" checked', page)
+    assert NOT_AVAILABLE not in page
+    assert nothing_sent(env)
+
+
+@pytest.mark.parametrize("who", ["deactivated", "unknown", "junk", "empty"])
+def test_a_crafted_link_picks_nobody(env, panel, people, who):
+    to = {
+        "deactivated": str(env.other_artist_uid), "unknown": str(uuid.uuid4()),
+        "junk": "not-a-uuid", "empty": "",
+    }[who]
+    r = env.c.get(PAGE, params={"to": to})
+    assert r.status_code == 200
+    assert NOT_AVAILABLE in r.text
+    assert 'name="user_ids"' not in r.text
+    assert not re.search(r'name="audience"[^>]* checked', r.text)
+    assert nothing_sent(env)
+
+
+def test_the_prefilled_form_goes_through_preview_and_send(env, panel):
+    env.user("Someone Else")
+    picked = {"audience": "selected", "user_ids": [str(env.artist_uid)]}
+    preview = panel.preview(**picked)
+    assert "<strong>1</strong>" in preview.text
+    assert panel.send(send_id_of(preview.text), **picked).status_code == 303
+    assert [n.user_id for n in all_of(env, Notification)] == [env.artist_uid]
