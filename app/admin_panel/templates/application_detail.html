@@ -8,7 +8,7 @@
   <p><strong>Contact email:</strong> {{ application.contact_email or "—" }}</p>
   <p><strong>Account email:</strong> {{ applicant_email }}</p>
   <p><strong>Location:</strong> {{ application.location or "—" }}</p>
-  <p><strong>Primary medium:</strong> {{ application.primary_medium or "— (profile will be created as &ldquo;" ~ default_medium ~ "&rdquo;)" }}</p>
+  <p><strong>Primary medium:</strong> {{ application.primary_medium or "— (profile will be created as “" ~ default_medium ~ "”)" }}</p>
   <p><strong>Years practising:</strong> {{ application.years_practising or "—" }}</p>
   <p><strong>Statement:</strong> {{ application.statement or "—" }}</p>
   <p><strong>Status:</strong> <span class="badge">{{ application.status.value }}</span></p>
@@ -46,5 +46,7 @@
       <textarea name="reason" placeholder="Reason for rejection" required rows="3" cols="40"></textarea><br>
       <button type="submit">Reject</button>
     </form>
+  {% elif application.status.value == "draft" %}
+    <p>Applicant has not submitted yet — nothing to approve.</p>
   {% endif %}
 {% endblock %}
