@@ -1206,3 +1206,69 @@ def test_artwork_page_says_when_the_work_is_reserved_by_me(env):
         app.dependency_overrides[get_optional_user] = lambda user=user: user
         body = env.c.get(f"{API}/artworks/{slug}").json()
         assert (body["status"], body["reserved_by_me"], body["pending_order_id"]) == ("reserved", mine, pending)
+
+
+# ---------------------------------------------------------------- deactivated artist
+
+def set_artist_active(env, active):
+    async def go():
+        async with env.h.session() as s:
+            await s.execute(update(User).where(User.id == env.artist_uid).values(is_active=active))
+            await s.commit()
+
+    env.h.run(go())
+
+
+def test_deactivated_artists_work_cannot_be_bought_by_id(env):
+    buyer, aid = env.user(), env.work()
+    set_artist_active(env, False)
+    r = env.buy(aid, buyer)
+    unknown = env.buy(uuid.uuid4(), buyer)
+    assert (r.status_code, r.json()) == (unknown.status_code, unknown.json()) == (
+        404, {"detail": "Artwork not found"})
+    assert env.orders_for(aid) == [] and env.provider.orders == []
+    assert env.artwork(aid).status == ArtworkStatus.published
+
+    set_artist_active(env, True)
+    assert env.buy(aid, buyer).status_code == 201
+
+
+def test_pending_order_cannot_be_resumed_once_the_artist_is_deactivated(env):
+    buyer, aid, oid, _ = env.start()
+    set_artist_active(env, False)
+    r = env.buy(aid, buyer)
+    assert r.status_code == 404 and r.json()["detail"] == "Artwork not found"
+    assert "razorpay" not in r.json() and len(env.provider.orders) == 1
+    # left for the expiry job, not cancelled here: a payment may be in flight
+    assert env.order(oid).status == OrderStatus.pending_payment
+
+
+@pytest.mark.parametrize("via", ["webhook", "pay"])
+def test_payment_on_a_live_order_is_recorded_though_the_artist_is_deactivated(env, via):
+    buyer, aid, oid, rzp = env.start()
+    set_artist_active(env, False)
+    if via == "webhook":
+        assert env.hook(captured(rzp)).json()["outcome"] == "paid"
+    else:
+        env.capture_at_provider(rzp, 1600010)
+        assert env.pay(oid, buyer, rzp, "pay_OK1").status_code == 200
+    assert env.order(oid).status == OrderStatus.paid
+    assert env.payment(oid).status == PaymentStatus.captured
+    assert env.artwork(aid).status == ArtworkStatus.sold
+
+
+@pytest.mark.parametrize("via", ["webhook", "pay"])
+def test_late_payment_for_a_deactivated_artist_is_not_revived_but_needs_a_refund(env, via):
+    buyer, aid, oid, rzp = env.start()
+    expire_and_run(env, oid)
+    set_artist_active(env, False)
+    if via == "webhook":
+        assert env.hook(captured(rzp)).json()["outcome"] == "needs_refund"
+    else:
+        env.capture_at_provider(rzp, 1600010)
+        r = env.pay(oid, buyer, rzp, "pay_OK1")
+        assert r.status_code == 409 and r.json()["detail"] == orders_service.EXPIRED_PAID
+    assert env.order(oid).status == OrderStatus.cancelled
+    assert env.payment(oid).status == PaymentStatus.captured
+    assert env.artwork(aid).status == ArtworkStatus.published
+    assert needs_refund(env) == [(oid, "pay_OK1")]

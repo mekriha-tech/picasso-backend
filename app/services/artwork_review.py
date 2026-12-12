@@ -18,6 +18,7 @@ from app.models.artwork_image import ArtworkImage
 from app.models.user import User
 from app.services import artwork_admin
 from app.services import artworks as artworks_service
+from app.services import notifications as notifications_service
 from app.services.artwork_images import lock_artwork
 
 ACTION_APPROVE = "artwork_approved"
@@ -93,6 +94,7 @@ async def approve(
     artwork.listing_type, artwork.price = clean["listing_type"], clean["price"]
     artworks_service.apply_status(artwork, ArtworkStatus.published)
     await artworks_service.add_audit(db, actor, artwork, ACTION_APPROVE)
+    await notifications_service.artwork_approved(db, artwork)
     await db.commit()
     await db.refresh(artwork)
     return artwork
@@ -111,6 +113,7 @@ async def send_back(
     artworks_service.apply_status(artwork, ArtworkStatus.draft)
     artwork.review_note = note
     await artworks_service.add_audit(db, actor, artwork, ACTION_SEND_BACK)
+    await notifications_service.artwork_sent_back(db, artwork, note)
     await db.commit()
     await db.refresh(artwork)
     return artwork

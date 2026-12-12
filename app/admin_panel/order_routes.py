@@ -16,6 +16,7 @@ from app.db.session import get_db
 from app.models.user import User
 from app.services import order_admin
 from app.services import orders as orders_service
+from app.services import questions as questions_service
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -38,12 +39,18 @@ async def load_nav_counts(
     admin: User = Depends(get_session_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Fills the badge on the nav's Orders link. A failure here must never break a page."""
+    """Fills the badges on the nav's Orders and Questions links. A failure here must never break
+    a page."""
     try:
         request.state.orders_attention = await order_admin.attention_count(db)
     except Exception:  # noqa: BLE001
         log.exception("could not count orders needing attention")
         request.state.orders_attention = None
+    try:
+        request.state.questions_open = await questions_service.open_count(db)
+    except Exception:  # noqa: BLE001
+        log.exception("could not count open questions")
+        request.state.questions_open = None
 
 
 def _detail_url(order_id: uuid.UUID, *, error: str | None = None, notice: str | None = None) -> str:

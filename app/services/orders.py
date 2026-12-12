@@ -38,6 +38,7 @@ from app.models.order import (
 )
 from app.models.user import User
 from app.services import artworks as artworks_service
+from app.services import notifications as notifications_service
 from app.services.pagination import decode_cursor, encode_cursor
 from app.services.payment_provider import (
     CURRENCY, PROVIDER_NAME, PaymentProvider, ProviderRejectedError, ProviderUnavailableError,
@@ -193,6 +194,7 @@ async def expire_order(db: AsyncSession, order_id: uuid.UUID, now: datetime | No
         await db.commit()  # nothing to change; release the locks
         return False
     _cancel(order, artwork)
+    await notifications_service.order_cancelled(db, order, artwork, expired=True)
     await db.commit()
     log.info("order %s expired unpaid; artwork released", order.order_number)
     return True
@@ -266,6 +268,16 @@ async def _owns_artwork(db: AsyncSession, user: User, artwork: Artwork) -> bool:
     return owner == user.id
 
 
+async def _artist_is_active(db: AsyncSession, artwork: Artwork) -> bool:
+    """A deactivated artist's works are hidden everywhere and must not be sold by id either."""
+    return (
+        await db.execute(
+            select(User.is_active).join(ArtistProfile, ArtistProfile.user_id == User.id)
+            .where(ArtistProfile.id == artwork.artist_id)
+        )
+    ).scalar_one_or_none() is True
+
+
 def _apply_shipping(order: Order, details: ShippingDetails) -> None:
     order.shipping_name = details.name
     order.shipping_phone = details.phone
@@ -281,8 +293,10 @@ async def _reserve_and_create(
         artwork is None
         or artwork.deleted_at is not None
         or artwork.status not in (ArtworkStatus.published, ArtworkStatus.reserved, ArtworkStatus.sold)
+        or not await _artist_is_active(db, artwork)  # also refuses resuming a pending order
     ):
-        # Drafts, unlisted and removed works are not public; do not reveal they exist.
+        # Drafts, unlisted, removed and deactivated artists' works are not public; do not reveal
+        # they exist.
         await db.commit()
         raise OrderError(404, ARTWORK_NOT_FOUND)
     if await _owns_artwork(db, user, artwork):
@@ -300,6 +314,7 @@ async def _reserve_and_create(
     ).scalars().all()
     for order in stale:
         _cancel(order, artwork)
+        await notifications_service.order_cancelled(db, order, artwork, expired=True)
     await db.flush()  # autoflush is off; the next query must see the cancellations
 
     mine = (
@@ -464,9 +479,12 @@ async def settle_captured_payment(
     """A captured payment, from /pay or the webhook (same rules for both). Does NOT commit, so
     the webhook can record its event in the same transaction.
 
+    A capture on a still-pending order is recorded as paid even if the artist has since been
+    deactivated: the buyer paid within the window, and the owner decides whether to refund.
+
     Outcomes: paid, already_paid, revived (late payment, artwork still free), needs_refund (late
-    payment, artwork gone: order stays cancelled, payment stays captured), anomaly_amount_mismatch
-    (nothing changes), anomaly_duplicate_capture (a second payment for an order that already has
+    payment, artwork gone or artist deactivated: order stays cancelled, payment stays captured),
+    anomaly_amount_mismatch (nothing changes), anomaly_duplicate_capture (a second payment for an order that already has
     one: needs a refund), ignored_refunded, unknown_order.
     """
     now = now or utcnow()
@@ -488,20 +506,23 @@ async def settle_captured_payment(
 
     if order.status == OrderStatus.pending_payment:
         mark_paid(order, artwork, now)
+        await notifications_service.order_paid(db, order, artwork)
         return SettleResult("paid", order)
     if order.status in (OrderStatus.paid, OrderStatus.fulfilled):
         return SettleResult("already_paid", order)
     if order.status == OrderStatus.cancelled:
-        # Money arrived after the window closed. Revive only if the work is still on sale and
-        # nobody else holds an order for it; otherwise the captured payment on a cancelled order
-        # is the "paid, needs refund" flag (see orders_needing_refund).
+        # Money arrived after the window closed. Revive only if the work is still on sale (which
+        # includes the artist being active) and nobody else holds an order for it; otherwise the
+        # captured payment on a cancelled order is the "paid, needs refund" flag (see orders_needing_refund).
         if (
             artwork.deleted_at is None
             and artwork.status == ArtworkStatus.published
             and artwork.listing_type == ListingType.sale
+            and await _artist_is_active(db, artwork)
             and not await has_other_live_order(db, artwork.id, order.id)
         ):
             mark_paid(order, artwork, now)
+            await notifications_service.order_paid(db, order, artwork)
             return SettleResult("revived", order)
         return SettleResult("needs_refund", order)
     return SettleResult("ignored_refunded", order)  # a refunded order
@@ -534,12 +555,15 @@ async def apply_refund(
     graph = await lock_order_graph(db, order_id) if order_id else None
     if graph is None:
         return SettleResult("anomaly_unknown_refund")
-    _, order, payment = graph
+    artwork, order, payment = graph
     if refund_paise is None or refund_paise != to_paise(order.amount):
         return SettleResult("partial_refund_ignored", order)
+    newly_refunded = payment.status != PaymentStatus.refunded
     payment.status = PaymentStatus.refunded
     if order.status in (OrderStatus.paid, OrderStatus.fulfilled):
         order.status = OrderStatus.refunded
+    if newly_refunded:
+        await notifications_service.order_refunded(db, order, artwork)
     return SettleResult("refunded", order)
 
 
@@ -629,6 +653,7 @@ async def cancel_pending_order(
     _cancel(order, artwork)
     if actor is not None:
         await artworks_service.add_audit(db, actor, artwork, ACTION_ORDER_CANCELLED)
+    await notifications_service.order_cancelled(db, order, artwork)
     await db.commit()
     return order
 
@@ -649,6 +674,7 @@ async def fulfil_order(
     order.fulfilled_at = now or utcnow()
     if actor is not None:
         await artworks_service.add_audit(db, actor, artwork, ACTION_ORDER_FULFILLED)
+    await notifications_service.order_fulfilled(db, order, artwork)
     await db.commit()
     return order
 

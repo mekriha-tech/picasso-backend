@@ -20,6 +20,7 @@ from sqlalchemy.pool import NullPool
 from app import jobs
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
+from app.models.notification import Notification
 from app.models.order import Order, OrderSource, OrderStatus, Payment, PaymentEvent, PaymentStatus
 from app.models.user import ArtistStatus, User
 from app.services import orders as orders_service
@@ -154,9 +155,15 @@ def test_concurrent_webhook_replays_apply_once():
                 PaymentEvent.event_id == "evt_same"))).scalar()
             order = (await s.execute(select(Order).where(Order.id == uuid.UUID(order_id)))).scalar_one()
             artwork = (await s.execute(select(Artwork).where(Artwork.id == art))).scalar_one()
-        return results, events, order, artwork
+            told = (await s.execute(
+                select(Notification.kind).where(Notification.link_url.in_(
+                    [f"/orders/{order_id}", "/studio/orders"]))
+                .where(Notification.dedupe_key.like(f"order:{order_id}:%"))
+            )).scalars().all()
+        return results, events, order, artwork, told
 
-    results, events, order, artwork = run(go)
+    results, events, order, artwork, told = run(go)
+    assert sorted(told) == ["artwork_sold", "order_paid"]
     assert sum(r.outcome == "paid" for r in results) == 1
     assert all(r.status in ("processed", "duplicate") for r in results)
     assert events == 1 and order.status == OrderStatus.paid

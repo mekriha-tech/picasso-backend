@@ -73,7 +73,7 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 
 **Orders**
 18. An order is created either by a fixed-price purchase (`source = 'direct'`) or by a won auction (`source = 'auction'`).
-19. A fixed-price purchase locks the artwork: `artworks.status = 'reserved'` until payment succeeds (→ `sold`) or the payment window expires (→ back to `published`).
+19. A fixed-price purchase locks the artwork: `artworks.status = 'reserved'` until payment succeeds (→ `sold`) or the payment window expires (→ back to `published`). A deactivated artist's works cannot be bought: checkout (including resuming a pending order) answers as for an unknown artwork, and a late payment is not revived but needs a refund. A payment captured on a still-pending order is recorded as paid.
 20. When an artwork is `sold`, it flips to `listing_type = 'display'` with `sold = true` and `sold_price` set, which is exactly how the "Sold" card in the design renders. `sold_at` is recorded and `price` cleared; `sold_price` defaults to the listed price (an admin may enter the amount paid; it stays empty for a work that never had a price). Moving a work out of `sold` corrects a mistaken sale: the earlier listing type and price are restored and the sale fields cleared (issue #63).
 
 ---
@@ -343,7 +343,7 @@ CREATE TABLE payment_events (
 
 - **Payment window: 30 minutes** (`PAYMENT_WINDOW`, rule 19). `expire_unpaid_orders` runs every 5 minutes in-process (Postgres advisory lock; the job is idempotent under row locks), and expiry also happens lazily when an artwork or the buyer's orders are read or purchased.
 - **State machine:** `pending_payment` -> `paid` (capture confirmed, artwork `sold` through rule 20 with `sold_price` = amount charged) -> `fulfilled` (admin). `pending_payment` -> `cancelled` (expiry or admin). `paid`/`fulfilled` -> `refunded` (full `refund.processed`; the artwork stays `sold`, the admin decides whether to relist it).
-- **Late payment:** a capture on an order already cancelled by expiry revives it (re-reserved, paid, sold) if the artwork is still `published` for sale with no live order. Otherwise the order stays `cancelled` and the captured payment is the "paid, needs refund" case: `orders.status = 'cancelled' AND payments.status = 'captured'`. The owner refunds in the Razorpay dashboard; `refund.processed` then sets the payment `refunded` and the order leaves the list.
+- **Late payment:** a capture on an order already cancelled by expiry revives it (re-reserved, paid, sold) if the artwork is still `published` for sale, its artist is active and there is no live order. Otherwise the order stays `cancelled` and the captured payment is the "paid, needs refund" case: `orders.status = 'cancelled' AND payments.status = 'captured'`. The owner refunds in the Razorpay dashboard; `refund.processed` then sets the payment `refunded` and the order leaves the list.
 - **Capture:** the Razorpay account must have payment capture set to **automatic**. The backend never captures; an `authorized` payment is treated as not paid yet.
 
 ### 3.8 wishlists, exhibitions, testimonials, notifications
@@ -399,6 +399,7 @@ CREATE TABLE notifications (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind            TEXT NOT NULL,           -- outbid | auction_won | application_approved | order_paid …
+  dedupe_key      TEXT,                    -- names the causing event (issue #88)
   title           TEXT NOT NULL,
   body            TEXT,
   link_url        TEXT,
@@ -407,6 +408,25 @@ CREATE TABLE notifications (
 );
 CREATE INDEX notifications_unread_idx ON notifications(user_id, created_at DESC)
   WHERE read_at IS NULL;
+-- Built (migration a9c4e1f7b3d2) plus:
+--   CREATE INDEX notifications_user_recent ON notifications (user_id, created_at DESC, id DESC);
+--   CREATE UNIQUE INDEX notifications_dedupe ON notifications (user_id, dedupe_key)
+--     WHERE dedupe_key IS NOT NULL;
+
+CREATE TABLE questions (                   -- issue #89 (migration b5d8f2a6c9e3)
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  artwork_id      UUID REFERENCES artworks(id) ON DELETE SET NULL,
+  message         TEXT NOT NULL CHECK (length(message) BETWEEN 1 AND 2000),
+  status          TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','answered','closed')),
+  answer          TEXT,
+  answered_at     TIMESTAMPTZ,
+  answered_by     UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (status <> 'answered' OR (answer IS NOT NULL AND answered_at IS NOT NULL))
+);
+CREATE INDEX questions_user_recent ON questions (user_id, created_at DESC, id DESC);
+CREATE INDEX questions_status_recent ON questions (status, created_at DESC);
 
 CREATE TABLE audit_log (
   id              BIGSERIAL PRIMARY KEY,
@@ -529,7 +549,20 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | GET | `/me/orders` · `/me/orders/{id}` | Orders tab |
 | GET/POST/DELETE | `/me/wishlist` · `/me/wishlist/{artwork_id}` | Wishlist toggle. Built: POST idempotent `200 {artwork_id, in_wishlist}`, DELETE idempotent `204`, GET cursor-paginated newest-added first; 500 items per user (`409 Your wishlist is full`); only publicly visible works can be added (`404 Artwork not found`). `in_wishlist` on every card reflects the signed-in caller. |
 | GET/PATCH | `/me/profile` | Profile tab |
-| GET | `/me/notifications` · POST `/me/notifications/read` | Outbid alerts etc. |
+| GET | `/me/notifications` · POST `/me/notifications/read` | In-app notifications (issue #88). GET cursor-paginated newest first, `{items: [{id, kind, title, body, link_url, read_at, created_at}], next_cursor, unread_count}`. POST `{ids?: [...]}` marks the caller's own rows read (no `ids` = all), `204` |
+| GET/POST | `/me/questions` | Ask a question (issue #89). POST `{message, artwork_id?}` (1 to 2000 characters) `201`; `409` at 5 unanswered questions; `404` for a work that is not public. GET cursor-paginated, own only: `{items: [{id, message, artwork: {slug, title} or null, status: open, answered or closed, answer, answered_at, created_at}], next_cursor}` |
+
+One answer per question; a follow-up is a new question.
+
+**Notification events** (issue #88). In-app only; email and WhatsApp are issue #90. One service function creates them, in the same transaction as the event, and a retried request or webhook never creates a second one.
+
+| Who | When | `link_url` |
+| --- | --- | --- |
+| Applicant | application approved; rejected (with the reason) | `/studio`; `/become-an-artist` |
+| Artist | a submitted work approved and published, or sent back | `/studio/artworks/{id}` |
+| Artist | her work sold (paid order). No buyer details | `/studio/orders` |
+| Buyer | order paid, fulfilled, cancelled (admin or unpaid expiry), refunded (full) | `/orders/{id}` |
+| User | her question was answered | `/questions` |
 
 ### 4.5 Checkout
 | Method | Path | Notes |
@@ -580,6 +613,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | POST | `/admin/applications/{id}/approve` | Runs rule 5 in one transaction |
 | POST | `/admin/applications/{id}/reject` | `{reason}` — emailed to the user |
 | GET/PATCH | `/admin/artworks` | Moderation |
+| HTML panel | `/admin/questions*` | User questions (issue #89): list filtered by status, detail (name, email, phone if known, artwork), reply once (notifies the user) or close without a reply. Nav badge with the open count. Not part of the JSON API |
 | HTML panel | `/admin/reviews*` | Artwork review queue: approve with listing type and price, or send back with a note (rule 10a). Both are audit logged. Not part of the JSON API |
 | HTML panel | `/admin/orders*` | Orders list with status filter and a "paid, needs refund" view, detail, mark fulfilled, cancel a pending order (both audit logged), CSV export. A reserved work with a pending order cannot be status-changed by hand. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | POST | `/admin/auctions/{id}/cancel` · `/admin/bids/{id}/retract` | Rules 14, 9 |

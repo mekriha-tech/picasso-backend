@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Question from {{ r.name }}{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a>{{ orders_link(request) }}{{ questions_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <p><a href="/admin/questions">&larr; Questions</a></p>
+  <h1>Question from {{ r.name }}</h1>
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <table>
+    <tr><th>Name</th><td>{{ r.name }}</td></tr>
+    <tr><th>Email</th><td><a href="mailto:{{ r.email }}">{{ r.email }}</a></td></tr>
+    <tr><th>Phone</th><td>{{ r.phone or "—" }}</td></tr>
+    <tr><th>Artwork</th><td>{% if r.artwork %}<a href="/admin/artworks/{{ r.artwork.id }}/edit">{{ r.artwork.title }}</a>{% else %}—{% endif %}</td></tr>
+    <tr><th>Asked</th><td>{{ q.created_at.strftime("%Y-%m-%d %H:%M") }} UTC</td></tr>
+    <tr><th>Status</th><td><span class="badge">{{ q.status }}</span></td></tr>
+  </table>
+  <h2>Question</h2>
+  <p style="white-space: pre-wrap">{{ q.message }}</p>
+  {% if q.status == "open" %}
+    <h2>Reply</h2>
+    <form class="form-grid" method="post" action="/admin/questions/{{ q.id }}/reply">
+      {{ csrf_field(request) }}
+      <label>Your reply (the user sees this; one reply per question)
+        <textarea name="answer" rows="6" maxlength="{{ max_answer }}" required>{{ reply }}</textarea>
+      </label>
+      <button type="submit">Send reply</button>
+    </form>
+    <form class="inline" method="post" action="/admin/questions/{{ q.id }}/close">
+      {{ csrf_field(request) }}<button type="submit">Close without reply</button>
+    </form>
+  {% elif q.answer %}
+    <h2>Reply sent {{ q.answered_at.strftime("%Y-%m-%d %H:%M") }} UTC</h2>
+    <p style="white-space: pre-wrap">{{ q.answer }}</p>
+  {% else %}
+    <p>Closed without a reply.</p>
+  {% endif %}
+{% endblock %}

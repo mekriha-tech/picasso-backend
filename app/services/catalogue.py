@@ -96,6 +96,16 @@ async def is_publicly_visible(db: AsyncSession, artwork_id: uuid.UUID) -> bool:
     return found.first() is not None
 
 
+async def public_artwork_links(
+    db: AsyncSession, artwork_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, dict]:
+    """{id: {slug, title}} for those of these works that are publicly visible."""
+    if not artwork_ids:
+        return {}
+    rows = await db.execute(_public_artworks().where(Artwork.id.in_(artwork_ids)))
+    return {a.id: {"slug": a.slug, "title": a.title} for a, _slug, _name in rows.all()}
+
+
 async def wishlisted_ids(
     db: AsyncSession, viewer_id: uuid.UUID | None, artwork_ids: list[uuid.UUID]
 ) -> set[uuid.UUID]:
