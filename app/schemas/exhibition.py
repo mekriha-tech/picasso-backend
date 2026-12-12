@@ -11,6 +11,9 @@ class ExhibitionCardOut(BaseModel):
     slug: str
     cover_image_url: str | None
     viewer_kind: str
+    description: str | None
+    # True only for a logged-out caller on any gallery but the first: show it, do not open it.
+    locked: bool
 
 
 class ExhibitionArtworkOut(ArtworkCardOut):
@@ -23,10 +26,10 @@ class ExhibitionArtworkOut(ArtworkCardOut):
 
 
 class ExhibitionDetailOut(ExhibitionCardOut):
-    description: str | None
     starts_on: date | None
     ends_on: date | None
-    # Exactly one of these is present, by viewer_kind; the route drops the other key.
+    # Exactly one of these is present, by viewer_kind, and neither when locked; the route drops
+    # the absent keys.
     vr_tour_url: str | None = None
     artworks: list[ExhibitionArtworkOut] | None = None
     teaser: bool = False
