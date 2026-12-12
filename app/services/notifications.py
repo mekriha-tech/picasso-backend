@@ -164,6 +164,16 @@ async def order_refunded(db: AsyncSession, order: Order, artwork: Artwork) -> No
     )
 
 
+# ---- questions ----
+
+async def question_answered(db: AsyncSession, question_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    await notify(
+        db, user_id, "question_answered",
+        title="Your question was answered", body="Open your questions to read the reply.",
+        link_url="/questions", dedupe_key=f"question:{question_id}:answered",
+    )
+
+
 # ---- reading ----
 
 def _as_utc(value: datetime | None) -> datetime | None:

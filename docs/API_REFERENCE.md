@@ -18,7 +18,7 @@ Status legend: ✅ implemented & deployed · 🚧 not built yet · ⚠️ implem
 
 Auth (including login), the artist-application submission flow, the admin approval flow
 (JSON + an HTML admin panel), and the public catalogue (artworks + artists browsing) all exist
-and are deployed, as are the public VR galleries (`/exhibitions`). Fixed-price checkout (orders, Razorpay) is built (see "Checkout and orders" in section 3). The wishlist (heart) is built (`/me/wishlist*`, see "Wishlist" in section 3). In-app notifications are built (`/me/notifications`, see "Notifications" in section 3). There is still
+and are deployed, as are the public VR galleries (`/exhibitions`). Fixed-price checkout (orders, Razorpay) is built (see "Checkout and orders" in section 3). The wishlist (heart) is built (`/me/wishlist*`, see "Wishlist" in section 3). In-app notifications are built (`/me/notifications`, see "Notifications" in section 3). Ask a question is built (`/me/questions`, see "Questions" in section 3). There is still
 no auction or notification model/endpoint in the codebase.
 
 | Method | Path | Status |
@@ -66,6 +66,7 @@ no auction or notification model/endpoint in the codebase.
 | POST/DELETE | `/api/v1/me/wishlist/{artwork_id}` | ✅ (see "Wishlist" in §3) |
 | GET | `/api/v1/me/notifications` | ✅ (see "Notifications" in §3) |
 | POST | `/api/v1/me/notifications/read` | ✅ (see "Notifications" in §3) |
+| GET / POST | `/api/v1/me/questions` | ✅ (see "Questions" in §3) |
 | *everything else in PRD §4.3–§4.9* | auctions, studio auctions/orders/exhibitions tabs | 🚧 not built |
 
 Login is real now: `POST /auth/login` with `{email, password}` returns the same shape as
@@ -1030,6 +1031,10 @@ from the JSON API above:
     `sold_price` with any other status is refused the same way (nothing changes; the flash says to
     open the artwork and set listing type sale plus a price). It never sets a sale price. The
     edit form shows a hint under Price for display listings. See "Sold artworks".
+  - **Questions** (issue #89; nav badge with the number of open questions): `/admin/questions`
+    lists by status (default open, longest waiting first); the detail page shows name, email,
+    phone (profile, else latest artist application) and the artwork, with a reply box and "Close
+    without reply". A question can be answered or closed once. POSTs need the CSRF token.
   - **Orders** (issue #73; linked from every page, the nav shows a badge with the number of orders
     needing attention: paid and not yet shipped, plus those needing a refund):
     - `GET /admin/orders` (`?status=all|pending_payment|paid|fulfilled|cancelled|refunded|needs_refund`,
@@ -1474,11 +1479,56 @@ time a row was read.
 | `order_paid` | buyer | payment captured (including a late payment that revives the order) | `Payment received` / `Your order {number} for “{title}” is confirmed.` | `/orders/{id}` |
 | `order_fulfilled` | buyer | admin marks it shipped | `Your order has been shipped` / `Order {number} for “{title}” is on its way.` | `/orders/{id}` |
 | `order_cancelled` | buyer | admin cancels, or the payment window expires | `Your order was cancelled` / `Order {number} for “{title}” was cancelled.` (expiry: `... was cancelled because payment was not completed in time.`) | `/orders/{id}` |
+| `question_answered` | the user who asked | admin replies | `Your question was answered` / `Open your questions to read the reply.` | `/questions` |
 | `order_refunded` | buyer | full `refund.processed` | `Your payment was refunded` / `The payment for order {number} (“{title}”) has been refunded.` | `/orders/{id}` |
 
 No notification for: a checkout that never started because Razorpay failed (the buyer already got
 the error), a partial refund, or an admin publishing a work the artist never submitted (bulk add,
 direct publish).
+
+### Questions (`/me/questions`, Bearer auth, issue #89)
+
+A signed-in user asks the owner a question; the owner answers once in the admin panel, or closes it
+without a reply. A follow-up is a new question. Auth, `403 password_change_required` and
+`Cache-Control: private, no-store` are as for notifications.
+
+#### `POST /api/v1/me/questions`
+
+```json
+{ "message": "Is this still available?", "artwork_id": "uuid, optional (omit or null)" }
+```
+`201` with the question (shape below). `message` is trimmed and must be 1 to 2000 characters after
+trimming; a line break counts as one character. `artwork_id` is the artwork's `id` (not its slug).
+
+| Status | Body |
+| --- | --- |
+| `422` | `{"detail": {"message": ["Write your question."]}}` |
+| `422` | `{"detail": {"message": ["Your question can be at most 2000 characters."]}}` |
+| `404` | `{"detail": "Artwork not found"}` (unknown, or its page is not public) |
+| `409` | `{"detail": "You already have 5 unanswered questions. Please wait for a reply before asking another."}` |
+| `422` | FastAPI's list shape, when `message` is missing or `artwork_id` is not a UUID |
+
+The limit counts `open` questions; answering or closing one frees a place.
+
+#### `GET /api/v1/me/questions?limit=&cursor=`
+
+The caller's own questions, newest first. `limit` default 24, max 100.
+`400 {"detail": "Invalid cursor"}`.
+```json
+{ "items": [ {
+      "id": "7c1f...", "message": "Is this still available?",
+      "artwork": { "slug": "niyantran", "title": "Niyantran" },
+      "status": "answered", "answer": "Yes, it is.",
+      "answered_at": "2026-12-12T18:30:00.000000Z",
+      "created_at": "2026-12-12T18:22:33.230249Z" } ],
+  "next_cursor": null }
+```
+`status` is `open`, `answered` or `closed`. `answer` and `answered_at` are `null` unless `answered`
+(a `closed` question has no reply: show it as closed). `artwork` is `null` when the question was not
+about a work, **or the work's page is no longer public**. `message` and `answer` are plain text with
+`\n` line breaks: do not render as HTML.
+
+A reply creates a notification (`kind` `question_answered`, `link_url` `/questions`); closing does not.
 
 ---
 

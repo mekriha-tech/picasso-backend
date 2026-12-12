@@ -412,6 +412,21 @@ CREATE INDEX notifications_unread_idx ON notifications(user_id, created_at DESC)
 --   CREATE UNIQUE INDEX notifications_dedupe ON notifications (user_id, dedupe_key)
 --     WHERE dedupe_key IS NOT NULL;
 
+CREATE TABLE questions (                   -- issue #89 (migration b5d8f2a6c9e3)
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  artwork_id      UUID REFERENCES artworks(id) ON DELETE SET NULL,
+  message         TEXT NOT NULL CHECK (length(message) BETWEEN 1 AND 2000),
+  status          TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','answered','closed')),
+  answer          TEXT,
+  answered_at     TIMESTAMPTZ,
+  answered_by     UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (status <> 'answered' OR (answer IS NOT NULL AND answered_at IS NOT NULL))
+);
+CREATE INDEX questions_user_recent ON questions (user_id, created_at DESC, id DESC);
+CREATE INDEX questions_status_recent ON questions (status, created_at DESC);
+
 CREATE TABLE audit_log (
   id              BIGSERIAL PRIMARY KEY,
   actor_id        UUID REFERENCES users(id),
@@ -534,6 +549,9 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | GET/POST/DELETE | `/me/wishlist` · `/me/wishlist/{artwork_id}` | Wishlist toggle. Built: POST idempotent `200 {artwork_id, in_wishlist}`, DELETE idempotent `204`, GET cursor-paginated newest-added first; 500 items per user (`409 Your wishlist is full`); only publicly visible works can be added (`404 Artwork not found`). `in_wishlist` on every card reflects the signed-in caller. |
 | GET/PATCH | `/me/profile` | Profile tab |
 | GET | `/me/notifications` · POST `/me/notifications/read` | In-app notifications (issue #88). GET cursor-paginated newest first, `{items: [{id, kind, title, body, link_url, read_at, created_at}], next_cursor, unread_count}`. POST `{ids?: [...]}` marks the caller's own rows read (no `ids` = all), `204` |
+| GET/POST | `/me/questions` | Ask a question (issue #89). POST `{message, artwork_id?}` (1 to 2000 characters) `201`; `409` at 5 unanswered questions; `404` for a work that is not public. GET cursor-paginated, own only: `{items: [{id, message, artwork: {slug, title} or null, status: open, answered or closed, answer, answered_at, created_at}], next_cursor}` |
+
+One answer per question; a follow-up is a new question.
 
 **Notification events** (issue #88). In-app only; email and WhatsApp are issue #90. One service function creates them, in the same transaction as the event, and a retried request or webhook never creates a second one.
 
@@ -543,6 +561,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | Artist | a submitted work approved and published, or sent back | `/studio/artworks/{id}` |
 | Artist | her work sold (paid order). No buyer details | `/studio/orders` |
 | Buyer | order paid, fulfilled, cancelled (admin or unpaid expiry), refunded (full) | `/orders/{id}` |
+| User | her question was answered | `/questions` |
 
 ### 4.5 Checkout
 | Method | Path | Notes |
@@ -593,6 +612,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | POST | `/admin/applications/{id}/approve` | Runs rule 5 in one transaction |
 | POST | `/admin/applications/{id}/reject` | `{reason}` — emailed to the user |
 | GET/PATCH | `/admin/artworks` | Moderation |
+| HTML panel | `/admin/questions*` | User questions (issue #89): list filtered by status, detail (name, email, phone if known, artwork), reply once (notifies the user) or close without a reply. Nav badge with the open count. Not part of the JSON API |
 | HTML panel | `/admin/reviews*` | Artwork review queue: approve with listing type and price, or send back with a note (rule 10a). Both are audit logged. Not part of the JSON API |
 | HTML panel | `/admin/orders*` | Orders list with status filter and a "paid, needs refund" view, detail, mark fulfilled, cancel a pending order (both audit logged), CSV export. A reserved work with a pending order cannot be status-changed by hand. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | POST | `/admin/auctions/{id}/cancel` · `/admin/bids/{id}/retract` | Rules 14, 9 |
