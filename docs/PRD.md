@@ -60,6 +60,7 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 - **10d.** *Approved* means ever published, and unlisting does not undo it. The artist cannot delete an approved work or add, delete, reorder or re-pick its photos, and can edit only the description. She can unlist and republish it.
 - **10e.** Admins keep full control, including publishing directly (bulk add, edit page, status change).
 - **10f.** An artist is public only while their account is active and at least one of their artworks is `published`, `reserved` or `sold` (owner decision, issue #86). Approving the application creates the profile but does not publish it; the first approved artwork publishes the work and the artist together, and unlisting or removing the last public work hides the artist again. Until then the artist is absent from the directory and `/artists/{slug}` is `404`. Derived from artworks on each request, not stored. The artist's own `/me` and Studio views are unaffected. The rule applies to every artist, however the profile was created.
+- **10g.** Guests may open the first VR gallery only (owner decision, issue #96). "First" is the first published exhibition in the public list order (`sort_order`, then `created_at`, then id), so reordering rotates it. A logged-out visitor sees everything hung in that one (this replaces the 2026-11-22 teaser limit for it alone); every other gallery is `locked`: title, description and cover, but no tour URL and no artworks. Signed-in users see all. Non-public works and artists (rule 10f, deactivation) stay hidden in every gallery. Enforced on the server.
 
 **Auctions**
 11. `starts_at < ends_at`. `reserve_price > 0`.
@@ -527,7 +528,7 @@ The `user` object returned by register, login, google and password change/set, a
 | GET | `/artworks/{slug}` | Full detail incl. images, artist summary, and embedded auction (current bid, bid count, `ends_at`) |
 | GET | `/artworks/featured` | Powers the home page: returns `{sale: [...3], auction: [...3], display: [...3]}` in one call |
 | GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works. Only publicly visible artists (rule 10f); others are absent / `404`. Both include the artist's nullable `avatar_url` |
-| GET | `/exhibitions` · `/exhibitions/{slug}` | VR gallery listings. Each gallery has a `viewer_kind` (`vendor_embed` returns `vr_tour_url`; `first_party` returns `artworks[]` ordered by `wall_position`, and the frontend builds buy links from artwork `slug`). Ordered by `sort_order`; subject to the logged-out teaser. Detail in `docs/API_REFERENCE.md` |
+| GET | `/exhibitions` · `/exhibitions/{slug}` | VR gallery listings. Each gallery has a `viewer_kind` (`vendor_embed` returns `vr_tour_url`; `first_party` returns `artworks[]` ordered by `wall_position`, and the frontend builds buy links from artwork `slug`). Ordered by `sort_order`. Guests may open only the first published gallery, in full; the others are returned `locked` (rule 10g). Detail in `docs/API_REFERENCE.md` |
 | GET | `/testimonials` | Home page |
 
 ### 4.3 Auctions & bidding

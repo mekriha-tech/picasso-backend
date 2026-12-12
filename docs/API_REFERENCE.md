@@ -1175,7 +1175,7 @@ Auth is **optional** on these. Every query filters to `status IN ('published', '
 exceptions.
 
 **Logged-out visitors get a teaser, enforced by the server** (product decision, deliberately
-stricter than PRD §4.2's "public"): a UI-only limit could be bypassed by calling the API directly
+stricter than PRD §4.2's "public"; VR galleries have their own rule, see `/exhibitions`): a UI-only limit could be bypassed by calling the API directly
 and downloading every work. Send `Authorization: Bearer <access_token>` whenever the user is
 logged in and you get the full catalogue; omit it and you get:
 - **The teaser set only**: the 12 newest works plus the homepage "featured" ones (3 per listing
@@ -1254,7 +1254,7 @@ that work, otherwise `false` (always `false` for anonymous callers). It is compu
 `first_party` exhibition, and `/me/wishlist`. Because the body now depends on who asks, these
 responses carry `Vary: Authorization`, and a response to a request that sent a token also carries
 `Cache-Control: private, no-store`; do not cache them across users. Token handling is unchanged:
-on `/artworks`, `/artworks/{slug}`, `/artists`, `/artists/{slug}`, `/exhibitions/{slug}` a present
+on `/artworks`, `/artworks/{slug}`, `/artists`, `/artists/{slug}`, `/exhibitions`, `/exhibitions/{slug}` a present
 but invalid or expired token is still `401 {"detail": "Not authenticated"}` (refresh and retry);
 `/artworks/featured` has always ignored the header and still answers `200` for any token, with
 `in_wishlist: false` when the token is bad.
@@ -1335,36 +1335,53 @@ ordered by `sort_order` ascending (ties broken by id). No params, no paging. Sen
 
 The VR galleries ("exhibitions" in the API). Each gallery is one of two kinds, `viewer_kind`:
 `vendor_embed` (an external iframe, e.g. Artsteps) or `first_party` (Picasso's own 3D room,
-rendered by the frontend from artwork data). Kinds are mixed freely in one list. **Public, no
-auth needed.** Returns only `is_published = true` galleries, ordered by `sort_order` ascending
+rendered by the frontend from artwork data). Kinds are mixed freely in one list. **Public, auth
+optional** (see "Guests and locked galleries" below). Returns only `is_published = true` galleries, ordered by `sort_order` ascending
 (ties broken by `created_at`, then id; the admin panel uses the same order): render one button per item, in this order. No params, no paging.
+
+**Guests and locked galleries** (issue #96). A logged-out caller may open the **first** published
+gallery in that order, and only that one; the owner rotates it by changing `sort_order`
+(unpublished galleries never count). Every other gallery is `locked: true` for a guest. For a
+signed-in caller every gallery is `locked: false`.
+- Both routes send `Vary: Authorization` (plus `Cache-Control: private, no-store` when a token is
+  sent). Send `Authorization: Bearer <access_token>` whenever the user is logged in: without it
+  every gallery but the first is locked.
+- A present but invalid or expired token is `401 {"detail": "Not authenticated"}` on both routes
+  (refresh and retry), never a silent downgrade to the guest view. A `must_change_password`
+  account gets `403 {"detail": "password_change_required"}`, as elsewhere.
 - `200` →
   ```jsonc
   { "items": [
     { "id": "uuid", "title": "Monsoon Light", "slug": "monsoon-light",
-      "cover_image_url": "https://...", "viewer_kind": "vendor_embed" }
+      "cover_image_url": "https://...", "viewer_kind": "vendor_embed",
+      "description": "...", "locked": false },
+    { "id": "uuid", "title": "The Open Room", "slug": "the-open-room",
+      "cover_image_url": null, "viewer_kind": "first_party",
+      "description": null, "locked": true }
   ] }
   ```
-  `cover_image_url` may be `null`. An empty table is `200 {"items": []}`. Treat `viewer_kind` as an
+  `cover_image_url` and `description` may be `null`. The list never contains `vr_tour_url` or
+  artworks. An empty table is `200 {"items": []}`. Treat `viewer_kind` as an
   open set: unknown values must render a safe fallback, not crash.
 
 #### `GET /api/v1/exhibitions/{slug}`
 
-One published gallery. The card fields above plus `description`, `starts_on` and `ends_on`
-(`YYYY-MM-DD` or `null`), plus **exactly one** of `vr_tour_url` or `artworks` depending on
-`viewer_kind` (the other key is absent, not `null`), plus a `teaser` flag.
+One published gallery. The card fields above (including `description` and `locked`) plus
+`starts_on` and `ends_on` (`YYYY-MM-DD` or `null`) and `teaser` (always `false`, see below). When
+`locked` is `false` there is also **exactly one** of `vr_tour_url` or `artworks` depending on
+`viewer_kind` (the other key is absent, not `null`). When `locked` is `true` **both are absent**.
 - `200`, `viewer_kind: "vendor_embed"` -> put `vr_tour_url` in an iframe:
   ```jsonc
   { "id": "uuid", "title": "Monsoon Light", "slug": "monsoon-light",
     "cover_image_url": "https://...", "viewer_kind": "vendor_embed",
     "description": "...", "starts_on": "2026-12-01", "ends_on": null,
-    "vr_tour_url": "https://www.artsteps.com/embed/...", "teaser": false }
+    "locked": false, "vr_tour_url": "https://www.artsteps.com/embed/...", "teaser": false }
   ```
 - `200`, `viewer_kind: "first_party"` -> build the 3D room from `artworks`:
   ```jsonc
   { "id": "uuid", "title": "The Open Room", "slug": "the-open-room",
     "cover_image_url": null, "viewer_kind": "first_party",
-    "description": null, "starts_on": null, "ends_on": null,
+    "description": null, "starts_on": null, "ends_on": null, "locked": false,
     "artworks": [
       { "id": "uuid", "slug": "monsoon-over-marina", "title": "Monsoon Over Marina",
         "artist": { "slug": "meera-iyer", "display_name": "Meera Iyer" },
@@ -1389,16 +1406,22 @@ One published gallery. The card fields above plus `description`, `starts_on` and
   - **There is no buy-link field.** Build the buy page URL from the artwork `slug` using your own
     routes (e.g. `/artworks/{slug}`). Show `price` (string, never a float; format it yourself),
     `status`, `badge` and `sold` in the click-a-painting panel.
-- **Logged-out teaser**: this endpoint is subject to the same teaser as the catalogue (above), but
-  only for `first_party` galleries. Without a valid access token, a `first_party` gallery's
-  `artworks` contains only teaser works (so it can be shorter than the logged-in list, even empty)
-  and the response has `"teaser": true`. Logged-in visitors get every artwork and
-  `"teaser": false`. `vendor_embed` galleries are never limited and always return
-  `"teaser": false`, logged in or not. Branch on `teaser` only for first-party galleries, to show
-  "Log in to see the full gallery".
-- **Send the access token when logged in.** The route is public, but a request without a token is
-  treated as logged out. An expired or invalid bearer token returns `401 {"detail": "Not
-  authenticated"}` rather than falling back to anonymous: refresh the token and retry.
+- `200`, **locked** (guest, not the first gallery). Show the title, description and cover with a
+  "Log in to enter" prompt:
+  ```jsonc
+  { "id": "uuid", "title": "The Open Room", "slug": "the-open-room",
+    "cover_image_url": null, "viewer_kind": "first_party",
+    "description": null, "starts_on": null, "ends_on": null,
+    "locked": true, "teaser": false }
+  ```
+- **The first gallery is complete for guests**: the tour URL, or every work hung in it. The
+  catalogue teaser does not apply to it (this replaces the 2026-11-22 limit for this gallery
+  only). Non-public works and deactivated or not-yet-public artists stay hidden, for everyone.
+- ⚠️ The catalogue teaser is otherwise unchanged: a guest who follows a painting from the first
+  gallery to `GET /artworks/{slug}` still gets the `401` "Log in to see more of the gallery." if
+  that work is outside the teaser set. Send them to login.
+- `teaser` used to mark a shortened first-party wall for guests. No wall is shortened now, so it is
+  always `false`; branch on `locked`.
 - `404` -> `{"detail": "Exhibition not found"}` (unknown slug, or the gallery is not published)
 
 ### Wishlist (`/me/wishlist*`, Bearer auth)

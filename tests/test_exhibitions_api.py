@@ -10,11 +10,13 @@ from app.api.deps import get_optional_user
 from app.db.session import get_db
 from app.main import app
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
+from app.models.artist_profile import ArtistProfile
 from app.models.artwork_image import ArtworkImage
 from app.models.exhibition import Exhibition, ExhibitionArtwork
+from app.models.user import User
 from app.services.teaser import TEASER_LIMIT
 
-LIST_KEYS = {"id", "title", "slug", "cover_image_url", "viewer_kind"}
+LIST_KEYS = {"id", "title", "slug", "cover_image_url", "viewer_kind", "description", "locked"}
 
 
 @pytest.fixture
@@ -131,25 +133,6 @@ def test_price_is_string_and_sold_status_present(api):
     assert art["sold"] is True
 
 
-def test_anonymous_gets_teaser_subset_and_flag(api):
-    ex = exhibition(api, "f", kind="first_party")
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    ids = []
-    for i in range(TEASER_LIMIT + 4):
-        ids.append(str(artwork(api, ex, i, published_at=base + timedelta(days=i))))
-    anon = api.get("/api/v1/exhibitions/f").json()
-    assert anon["teaser"] is True
-    got = {a["id"] for a in anon["artworks"]}
-    assert got < set(ids)
-    assert len(got) == TEASER_LIMIT
-    assert got == set(ids[-TEASER_LIMIT:])
-
-    app.dependency_overrides[get_optional_user] = lambda: SimpleNamespace(id=uuid.uuid4())
-    full = api.get("/api/v1/exhibitions/f").json()
-    assert full["teaser"] is False
-    assert {a["id"] for a in full["artworks"]} == set(ids)
-
-
 def test_texture_url_prefers_preview(api):
     ex = exhibition(api, "f", kind="first_party")
     a1 = artwork(api, ex, 1, primary_image_url="https://c/legacy1.jpg")
@@ -168,17 +151,6 @@ def test_texture_url_prefers_preview(api):
     assert arts[str(a3)]["image_width_px"] is None
 
 
-def test_teaser_flag_by_kind_and_login(api):
-    exhibition(api, "v", kind="vendor_embed")
-    ex = exhibition(api, "f", kind="first_party")
-    artwork(api, ex, 1)
-    assert api.get("/api/v1/exhibitions/v").json()["teaser"] is False
-    assert api.get("/api/v1/exhibitions/f").json()["teaser"] is True
-    app.dependency_overrides[get_optional_user] = lambda: SimpleNamespace(id=uuid.uuid4())
-    assert api.get("/api/v1/exhibitions/v").json()["teaser"] is False
-    assert api.get("/api/v1/exhibitions/f").json()["teaser"] is False
-
-
 def test_list_ties_on_sort_order_break_by_created_at_then_id(api):
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)
     # slugs/ids chosen so neither slug order nor creation order matches by accident
@@ -188,3 +160,144 @@ def test_list_ties_on_sort_order_break_by_created_at_then_id(api):
     exhibition(api, "first", sort_order=0, created_at=base + timedelta(days=9))
     items = api.get("/api/v1/exhibitions").json()["items"]
     assert [i["slug"] for i in items] == ["first", "early", "mid", "late"]
+
+
+# ---- guests get the first gallery only (issue #96) ----
+
+def sign_in():
+    app.dependency_overrides[get_optional_user] = lambda: SimpleNamespace(id=uuid.uuid4())
+
+
+def locks(api):
+    return {i["slug"]: i["locked"] for i in api.get("/api/v1/exhibitions").json()["items"]}
+
+
+def test_list_locks_all_but_the_first_published_gallery_for_guests(api):
+    exhibition(api, "draft", published=False, sort_order=0)  # drafts never count as first
+    exhibition(api, "second", sort_order=2, kind="first_party")
+    exhibition(api, "one", sort_order=1, description="About one")
+    exhibition(api, "third", sort_order=3, description="About three", cover_image_url="https://c/3.jpg")
+    items = api.get("/api/v1/exhibitions").json()["items"]
+    assert [(i["slug"], i["locked"]) for i in items] == [
+        ("one", False), ("second", True), ("third", True)]
+    for item in items:
+        assert set(item) == LIST_KEYS  # never a vr_tour_url or artworks in the list
+    assert items[2]["title"] == "Third"
+    assert items[2]["description"] == "About three"
+    assert items[2]["cover_image_url"] == "https://c/3.jpg"
+
+
+def test_list_nothing_is_locked_when_signed_in(api):
+    exhibition(api, "a", sort_order=1)
+    exhibition(api, "b", sort_order=2)
+    sign_in()
+    assert locks(api) == {"a": False, "b": False}
+
+
+def test_first_gallery_follows_reordering_and_publishing(api):
+    a = exhibition(api, "a", sort_order=1)
+    exhibition(api, "b", sort_order=2)
+    assert locks(api) == {"a": False, "b": True}
+
+    async def update(**values):
+        async with api.h.session() as s:
+            ex = await s.get(Exhibition, a)
+            for key, value in values.items():
+                setattr(ex, key, value)
+            await s.commit()
+
+    api.h.run(update(sort_order=3))
+    assert locks(api) == {"b": False, "a": True}
+    assert api.get("/api/v1/exhibitions/a").json()["locked"] is True
+    assert api.get("/api/v1/exhibitions/b").json()["locked"] is False
+
+    api.h.run(update(sort_order=1, is_published=False))
+    assert locks(api) == {"b": False}
+
+
+def test_first_gallery_tie_on_sort_order_is_the_oldest(api):
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    exhibition(api, "newer", created_at=base + timedelta(days=1))
+    exhibition(api, "older", created_at=base)
+    assert locks(api) == {"older": False, "newer": True}
+    assert api.get("/api/v1/exhibitions/newer").json()["locked"] is True
+
+
+@pytest.mark.parametrize("kind", ["vendor_embed", "first_party"])
+def test_guest_on_a_locked_gallery_gets_no_tour_and_no_artworks(api, kind):
+    exhibition(api, "open", sort_order=1)
+    ex = exhibition(api, "shut", sort_order=2, kind=kind, description="d",
+                    cover_image_url="https://c/s.jpg")
+    artwork(api, ex, 1)
+    r = api.get("/api/v1/exhibitions/shut")
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == LIST_KEYS | {"starts_on", "ends_on", "teaser"}
+    assert body["locked"] is True and body["teaser"] is False
+    assert body["description"] == "d"
+    assert body["cover_image_url"] == "https://c/s.jpg"
+
+    sign_in()
+    full = api.get("/api/v1/exhibitions/shut").json()
+    assert full["locked"] is False and full["teaser"] is False
+    assert ("vr_tour_url" if kind == "vendor_embed" else "artworks") in full
+
+
+def test_guest_on_the_first_vendor_gallery_gets_the_tour(api):
+    exhibition(api, "v")
+    body = api.get("/api/v1/exhibitions/v").json()
+    assert body["locked"] is False and body["teaser"] is False
+    assert body["vr_tour_url"] == "https://x.example/tour"
+
+
+def test_guest_sees_everything_in_the_first_first_party_gallery(api):
+    ex = exhibition(api, "f", kind="first_party")
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ids = [str(artwork(api, ex, i, published_at=base + timedelta(days=i), slug=f"w{i}"))
+           for i in range(TEASER_LIMIT + 4)]
+    body = api.get("/api/v1/exhibitions/f").json()
+    assert body["locked"] is False and body["teaser"] is False
+    assert [a["id"] for a in body["artworks"]] == ids
+    # The catalogue teaser is untouched: the oldest work's own page still needs a login.
+    assert api.get("/api/v1/artworks/w0").status_code == 401
+
+
+def test_first_gallery_still_hides_deactivated_and_non_public_artists_from_guests(api):
+    ex = exhibition(api, "f", kind="first_party")
+    shown = str(artwork(api, ex, 1))
+    gone = api.h.make_artist("Gone Artist")
+    unpublished = api.h.make_artist("New Artist")
+    for wall, artist, status in ((2, gone, ArtworkStatus.published),
+                                 (3, unpublished, ArtworkStatus.draft)):
+        api.artist, mine = artist, api.artist
+        artwork(api, ex, wall, status=status)
+        api.artist = mine
+
+    async def deactivate():
+        async with api.h.session() as s:
+            profile = await s.get(ArtistProfile, gone)
+            (await s.get(User, profile.user_id)).is_active = False
+            await s.commit()
+
+    api.h.run(deactivate())
+    assert [a["id"] for a in api.get("/api/v1/exhibitions/f").json()["artworks"]] == [shown]
+
+
+def test_gallery_responses_vary_on_authorization(api):
+    exhibition(api, "a", sort_order=1)
+    exhibition(api, "b", sort_order=2)
+    for path in ("/api/v1/exhibitions", "/api/v1/exhibitions/a", "/api/v1/exhibitions/b"):
+        anon = api.get(path)
+        assert anon.headers["vary"].startswith("Authorization")
+        assert "cache-control" not in anon.headers
+        sign_in()
+        signed = api.get(path, headers={"Authorization": "Bearer x"})
+        assert signed.headers["cache-control"] == "private, no-store"
+        app.dependency_overrides.pop(get_optional_user)
+
+
+def test_bad_token_on_the_list_is_401_not_a_locked_view(api):
+    exhibition(api, "a")
+    r = api.get("/api/v1/exhibitions", headers={"Authorization": "Bearer nope"})
+    assert r.status_code == 401
+    assert r.json() == {"detail": "Not authenticated"}
