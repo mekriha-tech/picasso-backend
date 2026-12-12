@@ -1254,6 +1254,15 @@ deactivated is hidden everywhere: `/artists`, `/artworks` (including `q` and `ar
 `/artworks/featured`, `/artworks/{slug}` (404), `/artists/{slug}` (404), exhibition walls, and
 wishlists. Reactivating the user brings them back.
 
+**When an artist is public** (issue #86): the account is active **and** at least one of the
+artist's artworks is `published`, `reserved` or `sold`. Approving an application (or an admin
+creating the artist) does not make them public; the first approved artwork does, and unlisting or
+removing the last public work hides them again. A hidden artist is absent from `/artists` and
+`/artists/{slug}` answers `404`. Nothing is stored and there is no field for it: an artist's client
+can tell from `GET /studio/overview`, where the artist is public when
+`by_status.published + by_status.reserved + by_status.sold > 0`. `/me/*` and `/studio/*` are
+unaffected, so `slug` from `/me/artist-profile` may point at a page that is not public yet.
+
 #### `GET /api/v1/artworks/{slug}`
 
 Card shape plus `description`, `width_cm`, `height_cm` (also strings), `category`, `view_count`,
@@ -1288,11 +1297,13 @@ no reason to show an empty directory entry for someone with nothing published ye
 
 Card shape (including the nullable `avatar_url`, the artist's profile photo) plus `statement`, `years_practising`, `website_url`, `instagram`, `approved_at`, and
 `works` (their published artworks, using the artwork card shape above, unpaginated — a
-reasonable list size for one artist's page). **No** publicly-visible-artwork filter here (unlike
-the list endpoint) — a direct link to an approved artist's profile resolves even before they have
-anything published, just with an empty `works` array.
+reasonable list size for one artist's page). The artist visibility rule applies (see "When an
+artist is public"): `404` until the artist has a publicly visible artwork, even by direct link and
+with the artist's own token. A logged-out caller can still get `200` with an empty `works` array,
+when the artist is public but none of their works is in the teaser set.
 - `200` → detail shape above
-- `404` → `{"detail": "Artist not found"}`
+- `404` → `{"detail": "Artist not found"}` (unknown slug, deactivated, or no publicly visible
+  artwork)
 
 #### `GET /api/v1/testimonials`
 

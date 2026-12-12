@@ -8,7 +8,7 @@ from app.models.artwork import Artwork
 from app.models.artwork_image import ArtworkImage
 from app.models.user import User
 from app.models.exhibition import Exhibition, ExhibitionArtwork, ViewerKind
-from app.services.catalogue import PUBLIC_STATUSES, artwork_card_dict, wishlisted_ids
+from app.services.catalogue import artwork_card_dict, public_artwork_condition, wishlisted_ids
 
 
 def _card(ex: Exhibition) -> dict:
@@ -53,7 +53,7 @@ async def _exhibition_artworks(
             (ArtworkImage.artwork_id == Artwork.id) & ArtworkImage.is_primary.is_(True),
         )
         .where(ExhibitionArtwork.exhibition_id == exhibition_id)
-        .where(Artwork.status.in_(PUBLIC_STATUSES), User.is_active.is_(True))
+        .where(public_artwork_condition())
         .order_by(ExhibitionArtwork.wall_position.asc().nullslast(), Artwork.id)
     )
     if only_ids is not None:

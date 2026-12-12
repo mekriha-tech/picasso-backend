@@ -16,6 +16,7 @@ from app.db.session import get_db
 from app.main import app
 from app.models.admin_audit_log import AdminAuditLog
 from app.models.artist_profile import ArtistProfile
+from app.models.artwork import ArtworkStatus
 from app.models.user import User
 from app.services.storage import UnconfiguredStorage, get_image_storage
 from tests.conftest import make_image_bytes
@@ -70,6 +71,10 @@ class Panel:
                 return (await s.execute(select(AdminAuditLog))).scalars().all()
 
         return self.h.run(go())
+
+    def make_public(self, pid):
+        """The public artist page only exists once the artist has a public work (rule 10f)."""
+        self.h.make_artwork(pid, status=ArtworkStatus.published)
 
     def set(self, model, row_id, **values):
         async def go():
@@ -189,6 +194,7 @@ def test_edit_each_field(panel, field, posted, column, stored):
 
 def test_display_name_change_keeps_slug_and_account_name(panel):
     uid, pid = panel.artist()
+    panel.make_public(pid)
     panel.save(pid, display_name="Completely Different")
     assert profile_row(panel.h, pid).slug == "artist-one"
     assert user_row(panel.h, uid).full_name == "Artist One"
@@ -232,6 +238,7 @@ def test_saving_unchanged_form_writes_nothing(panel):
 
 def test_public_artist_endpoint_reflects_the_change(panel):
     uid, pid = panel.artist()
+    panel.make_public(pid)
     panel.save(pid, display_name="Elena", primary_medium="Ink", years_practising="9",
                statement="New words", photo=make_image_bytes())
     body = panel.c.get("/api/v1/artists/artist-one").json()
@@ -291,6 +298,7 @@ def test_replace_photo_deletes_the_old_object(panel):
 
 def test_remove_photo_deletes_the_object(panel):
     uid, pid = panel.artist()
+    panel.make_public(pid)
     r = panel.save(pid, remove_photo="1")
     assert r.status_code == 303
     assert user_row(panel.h, uid).avatar_url is None
