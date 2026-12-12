@@ -1765,9 +1765,24 @@
             ],
             "title": "Cover Image Url"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
           },
           "slug": {
             "title": "Slug",
@@ -1787,7 +1802,9 @@
           "title",
           "slug",
           "cover_image_url",
-          "viewer_kind"
+          "viewer_kind",
+          "description",
+          "locked"
         ],
         "title": "ExhibitionCardOut",
         "type": "object"
@@ -1846,6 +1863,10 @@
             "title": "Id",
             "type": "string"
           },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -1894,6 +1915,7 @@
           "cover_image_url",
           "viewer_kind",
           "description",
+          "locked",
           "starts_on",
           "ends_on"
         ],
@@ -5231,6 +5253,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "List Exhibitions Route",
         "tags": [
           "Exhibitions"

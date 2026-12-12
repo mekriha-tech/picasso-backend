@@ -3,6 +3,9 @@
 Product rule: logged-out visitors get a teaser, not the full gallery. It is enforced here on
 the server - a UI-only limit could be bypassed by calling the public API directly and
 downloading every work at full quality.
+
+VR galleries do not use the teaser: guests get the first one in full and the rest locked
+(issue #96, app/services/exhibitions.py).
 """
 
 TEASER_LIMIT = 12
