@@ -387,7 +387,8 @@ rupee string). Open Checkout with `key`, `order_id`, `amount`, `currency`; on su
 values it returns to `/orders/{id}/pay`.
 
 Errors: `401`; `403` `password_change_required`; `403` `You can't buy your own artwork`; `404`
-`Artwork not found` (draft, unlisted, removed, deleted, unknown); `409` `This artwork is no longer
+`Artwork not found` (draft, unlisted, removed, deleted, unknown, or the artist's account is
+deactivated, also when resuming your own pending order); `409` `This artwork is no longer
 available` (reserved by someone else, sold, or lost a race); `409` `This artwork is not for sale at a
 fixed price` (display or auction); `503` `Payments are not available yet` (Razorpay keys not set; nothing
 is reserved); `503` `Payments are temporarily unavailable. Please try again in a moment.` and `502`
@@ -443,10 +444,14 @@ signature (checked before the body is parsed); `400` signed but unreadable; `503
 an anomaly (`payment_events.outcome`) and the order is **not** marked paid.
 
 **Late payment.** If money is captured after the 30-minute window already cancelled the order: the
-order is revived (paid, artwork sold) when the artwork is still on sale with no other live order;
-otherwise it stays `cancelled` with a `captured` payment ("paid, needs refund") for the owner to refund
-in the Razorpay dashboard. `refund.processed` for the full amount sets the order `refunded` (an
+order is revived (paid, artwork sold) when the artwork is still on sale, its artist is active and
+there is no other live order; otherwise it stays `cancelled` with a `captured` payment
+("paid, needs refund") for the owner to refund in the Razorpay dashboard. `refund.processed` for the full amount sets the order `refunded` (an
 artwork already `sold` is not relisted).
+
+**Deactivated artists.** No new checkout can be started or resumed. A payment captured on an order
+that is still `pending_payment` (Razorpay Checkout was already open) is recorded as `paid` as usual,
+through `/pay` or the webhook; the owner refunds it in Razorpay if the sale should not go ahead.
 
 Config: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. The account must have
 payment capture set to **automatic**.

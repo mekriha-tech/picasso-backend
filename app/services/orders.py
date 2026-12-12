@@ -266,6 +266,16 @@ async def _owns_artwork(db: AsyncSession, user: User, artwork: Artwork) -> bool:
     return owner == user.id
 
 
+async def _artist_is_active(db: AsyncSession, artwork: Artwork) -> bool:
+    """A deactivated artist's works are hidden everywhere and must not be sold by id either."""
+    return (
+        await db.execute(
+            select(User.is_active).join(ArtistProfile, ArtistProfile.user_id == User.id)
+            .where(ArtistProfile.id == artwork.artist_id)
+        )
+    ).scalar_one_or_none() is True
+
+
 def _apply_shipping(order: Order, details: ShippingDetails) -> None:
     order.shipping_name = details.name
     order.shipping_phone = details.phone
@@ -281,8 +291,10 @@ async def _reserve_and_create(
         artwork is None
         or artwork.deleted_at is not None
         or artwork.status not in (ArtworkStatus.published, ArtworkStatus.reserved, ArtworkStatus.sold)
+        or not await _artist_is_active(db, artwork)  # also refuses resuming a pending order
     ):
-        # Drafts, unlisted and removed works are not public; do not reveal they exist.
+        # Drafts, unlisted, removed and deactivated artists' works are not public; do not reveal
+        # they exist.
         await db.commit()
         raise OrderError(404, ARTWORK_NOT_FOUND)
     if await _owns_artwork(db, user, artwork):
@@ -464,9 +476,12 @@ async def settle_captured_payment(
     """A captured payment, from /pay or the webhook (same rules for both). Does NOT commit, so
     the webhook can record its event in the same transaction.
 
+    A capture on a still-pending order is recorded as paid even if the artist has since been
+    deactivated: the buyer paid within the window, and the owner decides whether to refund.
+
     Outcomes: paid, already_paid, revived (late payment, artwork still free), needs_refund (late
-    payment, artwork gone: order stays cancelled, payment stays captured), anomaly_amount_mismatch
-    (nothing changes), anomaly_duplicate_capture (a second payment for an order that already has
+    payment, artwork gone or artist deactivated: order stays cancelled, payment stays captured),
+    anomaly_amount_mismatch (nothing changes), anomaly_duplicate_capture (a second payment for an order that already has
     one: needs a refund), ignored_refunded, unknown_order.
     """
     now = now or utcnow()
@@ -492,13 +507,14 @@ async def settle_captured_payment(
     if order.status in (OrderStatus.paid, OrderStatus.fulfilled):
         return SettleResult("already_paid", order)
     if order.status == OrderStatus.cancelled:
-        # Money arrived after the window closed. Revive only if the work is still on sale and
-        # nobody else holds an order for it; otherwise the captured payment on a cancelled order
-        # is the "paid, needs refund" flag (see orders_needing_refund).
+        # Money arrived after the window closed. Revive only if the work is still on sale (which
+        # includes the artist being active) and nobody else holds an order for it; otherwise the
+        # captured payment on a cancelled order is the "paid, needs refund" flag (see orders_needing_refund).
         if (
             artwork.deleted_at is None
             and artwork.status == ArtworkStatus.published
             and artwork.listing_type == ListingType.sale
+            and await _artist_is_active(db, artwork)
             and not await has_other_live_order(db, artwork.id, order.id)
         ):
             mark_paid(order, artwork, now)
