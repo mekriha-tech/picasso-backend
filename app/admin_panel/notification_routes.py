@@ -67,12 +67,20 @@ EMPTY_FORM = {"title": "", "message": "", "link": "", "audience": "", "q": "", "
 async def notifications_page(
     request: Request,
     page: int = 1,
+    to: str | None = None,
     notice: str | None = None,
     error: str | None = None,
     admin: User = Depends(get_session_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await _page(request, db, EMPTY_FORM, page=page, notice=notice, error=error)
+    """`to` (a user id, linked from the Artists list) only pre-fills the form."""
+    form = EMPTY_FORM
+    if to is not None:
+        if await messages_service.users_by_id(db, messages_service.parse_ids([to])):
+            form = {**EMPTY_FORM, "audience": "selected", "user_ids": [to]}
+        else:
+            error = messages_service.NOT_AVAILABLE
+    return await _page(request, db, form, page=page, notice=notice, error=error)
 
 
 @router.post("/notifications/compose", dependencies=[Depends(verify_csrf)])

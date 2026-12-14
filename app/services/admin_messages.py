@@ -51,6 +51,7 @@ TOO_MANY_PICKED = f"Pick at most {MAX_SELECTED} users, or send to a group."
 NO_RECIPIENTS = "There are no active users in that selection."
 NO_SEND_ID = "Preview the message again before sending."
 ALREADY_SENT = "This message was already sent. Nothing was sent again."
+NOT_AVAILABLE = "That account is deactivated or does not exist, so nobody was picked."
 
 # RFC 3986 characters only: no whitespace, control characters, backslashes or non-ASCII, all of
 # which browsers may strip or rewrite into "//another-host".

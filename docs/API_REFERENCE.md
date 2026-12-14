@@ -1166,6 +1166,10 @@ from the JSON API above:
   - **Send notification** (issue #100), an admin message to chosen users, in-app only:
     - `GET /admin/notifications` (optional `?page=`) - the compose form and the history of sent
       messages (time, sender, title, message, link, recipient group and count), 25 per page.
+      `?to={user_id}` (the "Send notification" link on each row of `GET /admin/artists`) pre-picks
+      that one active user; a deactivated, unknown or malformed id picks nobody and shows `That
+      account is deactivated or does not exist, so nobody was picked.` It sends nothing. A
+      deactivated artist's row has no link.
     - `POST /admin/notifications/compose` - searches active users by name or email (first 25) and
       keeps what was typed and ticked. Sends nothing.
     - `POST /admin/notifications/preview` - validates and shows the text, the recipient count (and

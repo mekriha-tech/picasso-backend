@@ -19,7 +19,8 @@
         <td>
           <a href="/admin/artists/{{ a.profile.id }}/edit">Edit profile</a> &middot;
           <a href="/admin/artworks/new?artist_id={{ a.profile.id }}">Add artwork</a> &middot;
-          <a href="/admin/artists/{{ a.profile.id }}/bulk-artworks">Bulk upload</a>
+          <a href="/admin/artists/{{ a.profile.id }}/bulk-artworks">Bulk upload</a> &middot;
+          {% if a.user.is_active %}<a href="/admin/notifications?to={{ a.user.id }}">Send notification</a>{% else %}<span>Send notification (account deactivated)</span>{% endif %}
         </td>
       </tr>
     {% else %}
