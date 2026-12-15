@@ -11,6 +11,7 @@ from app.models.artwork_image import ArtworkImage
 from app.models.user import User
 from app.models.wishlist_item import WishlistItem
 from app.services.artworks import primary_preview_urls
+from app.services.artist_tier import TIERS, effective_tier, tier_sql
 from app.services.badges import compute_badge
 from app.services.pagination import encode_cursor, decode_cursor
 from app.services.teaser import TEASER_LIMIT
@@ -36,13 +37,17 @@ class InvalidCursorError(Exception):
 
 
 def artwork_card_dict(
-    artwork: Artwork, artist_slug: str, artist_display_name: str, preview_url: str | None
+    artwork: Artwork,
+    artist_slug: str,
+    artist_display_name: str,
+    preview_url: str | None,
+    artist_tier: str,
 ) -> dict:
     return {
         "id": str(artwork.id),
         "slug": artwork.slug,
         "title": artwork.title,
-        "artist": {"slug": artist_slug, "display_name": artist_display_name},
+        "artist": {"slug": artist_slug, "display_name": artist_display_name, "tier": artist_tier},
         "primary_image_url": artwork.primary_image_url,
         "primary_preview_url": preview_url,
         "medium": artwork.medium,
@@ -82,9 +87,9 @@ def artist_publicly_visible_condition():
 
 
 def _public_artworks():
-    """Artworks a visitor may see, with their artist's slug and name."""
+    """Artworks a visitor may see, with their artist's slug, name and effective tier."""
     return (
-        select(Artwork, ArtistProfile.slug, ArtistProfile.display_name)
+        select(Artwork, ArtistProfile.slug, ArtistProfile.display_name, tier_sql().label("tier"))
         .join(ArtistProfile, Artwork.artist_id == ArtistProfile.id)
         .join(User, User.id == ArtistProfile.user_id)
         .where(public_artwork_condition())
@@ -103,7 +108,7 @@ async def public_artwork_links(
     if not artwork_ids:
         return {}
     rows = await db.execute(_public_artworks().where(Artwork.id.in_(artwork_ids)))
-    return {a.id: {"slug": a.slug, "title": a.title} for a, _slug, _name in rows.all()}
+    return {a.id: {"slug": a.slug, "title": a.title} for a, *_ in rows.all()}
 
 
 async def wishlisted_ids(
@@ -128,7 +133,7 @@ async def _artwork_cards(
     ids = [r[0].id for r in rows]
     previews = await primary_preview_urls(db, ids)
     hearted = await wishlisted_ids(db, viewer_id, ids)
-    cards = [artwork_card_dict(r[0], r[1], r[2], previews.get(r[0].id)) for r in rows]
+    cards = [artwork_card_dict(r[0], r[1], r[2], previews.get(r[0].id), r[3]) for r in rows]
     for card, artwork_id in zip(cards, ids):
         card["in_wishlist"] = artwork_id in hearted
     return cards
@@ -142,6 +147,7 @@ async def list_public_artworks(
     artist_id: uuid.UUID | None = None,
     min_price: Decimal | None = None,
     max_price: Decimal | None = None,
+    tier: str | None = None,
     q: str | None = None,
     sort: str = "newest",
     limit: int = 24,
@@ -167,6 +173,8 @@ async def list_public_artworks(
         query = query.where(Artwork.price <= max_price)
     if sort in ("price_asc", "price_desc"):
         query = query.where(Artwork.price.isnot(None))
+    if tier is not None:
+        query = query.where(tier_sql() == tier)
     if q:
         query = query.where(Artwork.title.ilike(f"%{q}%"))
 
@@ -217,12 +225,25 @@ async def list_public_artworks(
 
 
 async def get_teaser_artwork_ids(db: AsyncSession) -> set[uuid.UUID]:
-    """The works a logged-out visitor may see anywhere: the newest TEASER_LIMIT overall plus
-    the three "featured" per listing type shown on the homepage."""
+    """The works a logged-out visitor may see anywhere: a sample of TEASER_LIMIT plus the three
+    "featured" per listing type shown on the homepage.
+
+    The sample takes the newest half from each artist tier so Master and Emerging both show (a
+    run of new Emerging uploads must not crowd every Master work out), then tops up with the
+    newest overall until it has TEASER_LIMIT, so a catalogue with one tier behaves as before."""
     base = _public_artworks().with_only_columns(Artwork.id)
     ids: set[uuid.UUID] = set()
-    newest = await db.execute(base.order_by(*_NEWEST_FIRST).limit(TEASER_LIMIT))
-    ids.update(row[0] for row in newest.all())
+    for tier in TIERS:
+        part = await db.execute(
+            base.where(tier_sql() == tier).order_by(*_NEWEST_FIRST).limit(TEASER_LIMIT // 2)
+        )
+        ids.update(row[0] for row in part.all())
+    if len(ids) < TEASER_LIMIT:
+        newest = await db.execute(base.order_by(*_NEWEST_FIRST).limit(TEASER_LIMIT))
+        for (artwork_id,) in newest.all():
+            if len(ids) >= TEASER_LIMIT:
+                break
+            ids.add(artwork_id)
     for lt in (ListingType.sale, ListingType.auction, ListingType.display):
         featured = await db.execute(
             base.where(Artwork.listing_type == lt).order_by(*_NEWEST_FIRST).limit(3)
@@ -243,7 +264,7 @@ async def get_artwork_by_slug(
     row = (await db.execute(query)).first()
     if row is None:
         return None
-    artwork, artist_slug, artist_display_name = row
+    artwork, artist_slug, artist_display_name, artist_tier = row
 
     images = (
         (
@@ -258,7 +279,9 @@ async def get_artwork_by_slug(
     )
 
     primary_preview = next((img.preview_url for img in images if img.is_primary), None)
-    card = artwork_card_dict(artwork, artist_slug, artist_display_name, primary_preview)
+    card = artwork_card_dict(
+        artwork, artist_slug, artist_display_name, primary_preview, artist_tier
+    )
     card["in_wishlist"] = artwork.id in await wishlisted_ids(db, viewer_id, [artwork.id])
     card.update(
         {
@@ -296,6 +319,7 @@ async def get_featured_artworks(db: AsyncSession, viewer_id: uuid.UUID | None = 
 
 def _artist_card_dict(artist: ArtistProfile, avatar_url: str | None) -> dict:
     return {
+        "tier": effective_tier(artist.years_practising, artist.tier_override),
         "slug": artist.slug,
         "display_name": artist.display_name,
         "primary_medium": artist.primary_medium,
@@ -306,13 +330,15 @@ def _artist_card_dict(artist: ArtistProfile, avatar_url: str | None) -> dict:
 
 
 async def list_artists(
-    db: AsyncSession, *, limit: int = 24, cursor: str | None = None
+    db: AsyncSession, *, tier: str | None = None, limit: int = 24, cursor: str | None = None
 ) -> tuple[list[dict], str | None]:
     query = (
         select(ArtistProfile, User.avatar_url)
         .join(User, User.id == ArtistProfile.user_id)
         .where(artist_publicly_visible_condition())
     )
+    if tier is not None:
+        query = query.where(tier_sql() == tier)
 
     if cursor:
         decoded = decode_cursor(cursor)
@@ -421,11 +447,13 @@ async def list_wishlist_artworks(
     # Everything here is hearted by definition; skip the membership query.
     previews = await primary_preview_urls(db, [r[0].id for r in rows])
     items = []
-    for artwork, artist_slug, artist_name, _ in rows:
-        card = artwork_card_dict(artwork, artist_slug, artist_name, previews.get(artwork.id))
+    for artwork, artist_slug, artist_name, artist_tier, _ in rows:
+        card = artwork_card_dict(
+            artwork, artist_slug, artist_name, previews.get(artwork.id), artist_tier
+        )
         card["in_wishlist"] = True
         items.append(card)
     next_cursor = None
     if has_more and rows:
-        next_cursor = encode_cursor(rows[-1][3], rows[-1][0].id)
+        next_cursor = encode_cursor(rows[-1][4], rows[-1][0].id)
     return items, next_cursor

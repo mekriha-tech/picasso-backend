@@ -474,8 +474,10 @@ Errors common to all three, checked in this order:
   ```jsonc
   { "display_name": "Elena Frost", "slug": "elena-frost", "primary_medium": "Oil",
     "years_practising": 5, "statement": null, "website_url": "https://example.com",
-    "instagram": null, "location": "Pune", "avatar_url": null, "cover_image_url": null }
+    "instagram": null, "location": "Pune", "avatar_url": null, "cover_image_url": null,
+    "tier": "emerging" }
   ```
+  `tier` is read-only (`master` or `emerging`, see "Artist tiers"); `PATCH` ignores it.
   `years_practising`, `statement`, `website_url`, `instagram`, `location`, `avatar_url` and
   `cover_image_url` are nullable.
 
@@ -1086,7 +1088,8 @@ from the JSON API above:
   - `GET/POST /admin/artists/{artist_profile_id}/edit` (`multipart/form-data`) - edit an existing artist's
     profile; linked from the artists list and the artist's user detail page. Fields: `display_name`,
     `primary_medium`, `years_practising`, `statement`, `location`, with the same rules and messages as
-    `PATCH /me/artist-profile`; `photo` (replace/add, same pipeline and errors as "Add artist") or
+    `PATCH /me/artist-profile`; `tier` (empty = "Automatic (Master at 15+ years)", `master` or `emerging`; admin only, audit row
+    `artist_tier_changed: <from> -> <to>`; omitted = unchanged; anything else 422 `Choose Automatic, Master or Emerging.`); `photo` (replace/add, same pipeline and errors as "Add artist") or
     `remove_photo` (not both: `Choose a new photo or remove the current one, not both.`). The replaced or
     removed object is deleted after the save, only if it is one of this environment's own uploads. Never
     changed here: `slug` (even when the display name changes), account email and full name, `website_url`,
@@ -1229,7 +1232,7 @@ logged in and you get the full catalogue; omit it and you get:
 
 Branch on the `teaser` flag and on a `401` carrying the message above to show "Log in to see more".
 
-#### `GET /api/v1/artworks?listing_type=&category=&artist_id=&min_price=&max_price=&q=&sort=&limit=&cursor=`
+#### `GET /api/v1/artworks?listing_type=&category=&artist_id=&min_price=&max_price=&tier=&q=&sort=&limit=&cursor=`
 
 All params optional.
 - `listing_type`: `sale` / `auction` / `display` — invalid value → `422`
@@ -1242,6 +1245,11 @@ All params optional.
   `price = NULL`. This isn't a bug; it'll start returning real results once `sale`-listing
   artworks exist (an admin sets the price when approving or editing).
 - `min_price`/`max_price`: numeric strings; non-numeric or non-finite (`NaN`/`Infinity`) → `400`
+- `tier`: `master` / `emerging` - only works whose artist has that effective tier (see "Artist tiers");
+  any other value -> `422`. Combines with every other filter and with `cursor` paging, e.g.
+  `GET /artworks?tier=emerging&max_price=25000` ("Under 25,000": `price <= max_price`, inclusive).
+  Allowed for logged-out callers (it only narrows the teaser sample); `max_price` and `cursor` still
+  answer `401` for them.
 - `q`: plain `ILIKE '%...%'` on `title`, nothing fancier
 - `limit`: default 24, max 100
 - `cursor`: opaque, from a previous response's `next_cursor` — malformed/garbage → `400`
@@ -1257,7 +1265,7 @@ All params optional.
 ```jsonc
 {
   "id": "uuid", "slug": "sunset", "title": "Sunset",
-  "artist": { "slug": "elena-frost", "display_name": "Elena Frost" },
+  "artist": { "slug": "elena-frost", "display_name": "Elena Frost", "tier": "master" },
   "primary_image_url": "https://...", "primary_preview_url": "https://...",
   "medium": "Oil", "dimensions": null,
   "year": 2024, "listing_type": "display", "status": "published",
@@ -1322,15 +1330,17 @@ No params. Powers the homepage.
   each ordered newest-first. `sale`/`auction` stay empty until admins approve works as `sale` or
   auctions are built — that's correct, not a bug.
 
-#### `GET /api/v1/artists?limit=&cursor=`
+#### `GET /api/v1/artists?tier=&limit=&cursor=`
+
+`tier=master|emerging` (optional, other values -> `422`) lists only artists of that effective tier; cursor paging works as usual. Logged-out callers may use it.
 
 Only artists with **at least one publicly-visible artwork** appear here (a deliberate default —
 no reason to show an empty directory entry for someone with nothing published yet).
 - `200` →
   ```jsonc
   { "items": [
-    { "slug": "elena-frost", "display_name": "Elena Frost", "primary_medium": "Oil painting",
-      "cover_image_url": null, "avatar_url": null, "is_featured": false }
+    { "slug": "elena-frost", "display_name": "Elena Frost", "tier": "master",
+      "primary_medium": "Oil painting", "cover_image_url": null, "avatar_url": null, "is_featured": false }
   ], "next_cursor": "opaque-string-or-null", "teaser": false }
   ```
 
@@ -1345,6 +1355,21 @@ when the artist is public but none of their works is in the teaser set.
 - `200` → detail shape above
 - `404` → `{"detail": "Artist not found"}` (unknown slug, deactivated, or no publicly visible
   artwork)
+
+#### Artist tiers (issue #104)
+
+Every artist is `master` or `emerging`; the API returns the effective value as `tier` (never null)
+on `GET /artists` items, `GET /artists/{slug}`, the `artist` block of every artwork card/detail
+(including wishlist and VR gallery works) and `GET /me/artist-profile`. Rule: the admin's override if
+one is set, else `master` when `years_practising >= 15`, else `emerging` (no years = `emerging`).
+It is derived on every read, so it follows a change of years or override at once. Artists cannot
+change it: `PATCH /me/artist-profile` ignores `tier`. Existing artists need no migration of data (the
+override is empty, i.e. automatic). Both tiers go through the same review and visibility rules.
+
+The logged-out sample (teaser) is built from both tiers: the newest 6 works of each tier, topped
+up with the newest overall to 12, plus the 3 featured per listing type. The list itself stays
+newest-first and is not grouped; request `?tier=master` and `?tier=emerging` separately for
+sections.
 
 #### `GET /api/v1/testimonials`
 

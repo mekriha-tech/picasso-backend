@@ -8,6 +8,7 @@ from app.models.artwork import Artwork
 from app.models.artwork_image import ArtworkImage
 from app.models.user import User
 from app.models.exhibition import Exhibition, ExhibitionArtwork, ViewerKind
+from app.services.artist_tier import tier_sql
 from app.services.catalogue import artwork_card_dict, public_artwork_condition, wishlisted_ids
 
 
@@ -66,7 +67,7 @@ async def _exhibition_artworks(
 ) -> list[dict]:
     query = (
         select(
-            Artwork, ArtistProfile.slug, ArtistProfile.display_name,
+            Artwork, ArtistProfile.slug, ArtistProfile.display_name, tier_sql(),
             ExhibitionArtwork.wall_position, ArtworkImage,
         )
         .join(ExhibitionArtwork, ExhibitionArtwork.artwork_id == Artwork.id)
@@ -83,9 +84,9 @@ async def _exhibition_artworks(
     items = []
     rows = (await db.execute(query)).all()
     hearted = await wishlisted_ids(db, viewer_id, [r[0].id for r in rows])
-    for artwork, artist_slug, artist_name, wall_position, image in rows:
+    for artwork, artist_slug, artist_name, artist_tier, wall_position, image in rows:
         preview = image.preview_url if image is not None else None
-        card = artwork_card_dict(artwork, artist_slug, artist_name, preview)
+        card = artwork_card_dict(artwork, artist_slug, artist_name, preview, artist_tier)
         card["in_wishlist"] = artwork.id in hearted
         texture = None
         if image is not None:

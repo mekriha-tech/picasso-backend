@@ -20,13 +20,17 @@ from app.models.admin_audit_log import AdminAuditLog
 from app.models.artist_profile import ArtistProfile
 from app.models.user import User
 from app.services import artist_avatar
-from app.services.artist_profile import clean_profile_update
+from app.services.artist_profile import ProfileValidationError, clean_profile_update
+from app.services.artist_tier import effective_tier, validate_tier_override
 from app.services.storage import ImageStorage
 
 TEXT_FIELDS = (
     "display_name", "primary_medium", "years_practising", "statement", "location",
 )
 ACTION_EDITED = "artist_profile_edited"
+ACTION_TIER = "artist_tier_changed"
+KEEP_TIER = object()  # the form did not send a tier: leave it alone
+TIER_INVALID = "Choose Automatic, Master or Emerging."
 PHOTO_REPLACED = "photo"
 PHOTO_REMOVED = "photo_removed"
 
@@ -83,6 +87,14 @@ def seen_token(profile: ArtistProfile, user: User) -> str:
     return hashlib.sha256(json.dumps(state).encode()).hexdigest()
 
 
+def tier_context(profile: ArtistProfile) -> dict:
+    """What the Tier select shows: the stored choice and the tier it currently resolves to."""
+    return {
+        "tier_value": profile.tier_override or "",
+        "current_tier": effective_tier(profile.years_practising, profile.tier_override),
+    }
+
+
 def form_values(profile: ArtistProfile, user: User) -> dict[str, str]:
     return {
         name: "" if value is None else str(value)
@@ -112,6 +124,7 @@ async def update_artist(
     seen: str,
     photo: bytes | None = None,
     remove_photo: bool = False,
+    tier=KEEP_TIER,
 ) -> list[str]:
     """Saves what differs from the stored profile, with one audit row, and returns the names of
     the changed fields (empty: nothing to do, nothing written).
@@ -129,6 +142,14 @@ async def update_artist(
         clean = clean_profile_update(_to_changes(raw))
         if photo is not None and remove_photo:
             raise PhotoChoiceError()
+        new_tier = profile.tier_override
+        if tier is not KEEP_TIER:
+            try:
+                new_tier = validate_tier_override(tier)
+            except ValueError:
+                raise ProfileValidationError({"tier": [TIER_INVALID]})
+        tier_changed = new_tier != profile.tier_override
+        old_tier = profile.tier_override
 
         current = _current(profile, user)
         changed = [name for name in TEXT_FIELDS if clean[name] != _newlines(current[name])]
@@ -144,17 +165,29 @@ async def update_artist(
             user.avatar_url = None
             changed.append(PHOTO_REMOVED)
 
-        if not changed:
+        if not changed and not tier_changed:
             await db.rollback()
             return []
-        db.add(
-            AdminAuditLog(
-                actor_id=admin_id, target_user_id=user.id, actor_email=admin_email,
-                target_email=str(user.email),
-                # Field names only: never the values.
-                action=f"{ACTION_EDITED}: {', '.join(changed)}",
+        if changed:
+            db.add(
+                AdminAuditLog(
+                    actor_id=admin_id, target_user_id=user.id, actor_email=admin_email,
+                    target_email=str(user.email),
+                    # Field names only: never the values.
+                    action=f"{ACTION_EDITED}: {', '.join(changed)}",
+                )
             )
-        )
+        if tier_changed:
+            profile.tier_override = new_tier
+            changed.append("tier")
+            db.add(
+                AdminAuditLog(
+                    actor_id=admin_id, target_user_id=user.id, actor_email=admin_email,
+                    target_email=str(user.email),
+                    # A tier is not personal data, so the before and after are recorded.
+                    action=f"{ACTION_TIER}: {old_tier or 'automatic'} -> {new_tier or 'automatic'}",
+                )
+            )
         current_avatar = user.avatar_url
         await db.commit()
     except BaseException:

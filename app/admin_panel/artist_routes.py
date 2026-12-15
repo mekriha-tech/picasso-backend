@@ -175,7 +175,7 @@ NOT_FOUND_URL = f"/admin/artists?error={quote('Artist not found.')}"
 
 async def _edit_page(
     request: Request, db: AsyncSession, storage: ImageStorage, artist_id: uuid.UUID, *,
-    values: dict | None = None, seen: str | None = None, errors=None, error=None, notice=None,
+    values: dict | None = None, seen: str | None = None, tier_value: str | None = None, errors=None, error=None, notice=None,
     status_code: int = 200,
 ):
     try:
@@ -186,6 +186,8 @@ async def _edit_page(
         request, "artist_edit.html",
         {
             "profile": profile, "account": user,
+            **artist_profile_edit.tier_context(profile),
+            **({"tier_value": tier_value} if tier_value is not None else {}),
             "values": values or artist_profile_edit.form_values(profile, user),
             # A rejected form keeps the version it was based on, so resubmitting it stays rejected.
             "seen": seen if seen is not None else artist_profile_edit.seen_token(profile, user),
@@ -222,11 +224,12 @@ async def artist_edit(
     seen = str(form.get("seen") or "")
     photo = await _read_photo(form)
     remove_photo = bool(form.get("remove_photo"))
+    tier = str(form.get("tier")) if "tier" in form else artist_profile_edit.KEEP_TIER
     failure: dict = {}
     try:
         changed = await artist_profile_edit.update_artist(
             db, storage, admin, artist_id, values, seen=seen, photo=photo,
-            remove_photo=remove_photo,
+            remove_photo=remove_photo, tier=tier,
         )
     except artist_profile_edit.ArtistNotFoundError:
         return RedirectResponse(url=NOT_FOUND_URL, status_code=303)
@@ -248,5 +251,6 @@ async def artist_edit(
             url=f"/admin/artists/{artist_id}/edit?notice={quote(notice)}", status_code=303
         )
     return await _edit_page(
-        request, db, storage, artist_id, values=values, seen=seen, **failure
+        request, db, storage, artist_id, values=values, seen=seen,
+        tier_value=None if tier is artist_profile_edit.KEEP_TIER else tier, **failure,
     )

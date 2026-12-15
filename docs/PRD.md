@@ -60,6 +60,7 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 - **10d.** *Approved* means ever published, and unlisting does not undo it. The artist cannot delete an approved work or add, delete, reorder or re-pick its photos, and can edit only the description. She can unlist and republish it.
 - **10e.** Admins keep full control, including publishing directly (bulk add, edit page, status change).
 - **10f.** An artist is public only while their account is active and at least one of their artworks is `published`, `reserved` or `sold` (owner decision, issue #86). Approving the application creates the profile but does not publish it; the first approved artwork publishes the work and the artist together, and unlisting or removing the last public work hides the artist again. Until then the artist is absent from the directory and `/artists/{slug}` is `404`. Derived from artworks on each request, not stored. The artist's own `/me` and Studio views are unaffected. The rule applies to every artist, however the profile was created.
+- **10h.** Artist tiers (owner decision, issue #104). Canvico stays a place for high-value work: veteran artists carry a Master badge and emerging artists have their own section with accessible prices; every artist and every work is still reviewed and approved by the owner. Effective tier = `artist_profiles.tier_override` (`master` / `emerging`, admin only, audit logged) if set, else `master` when `years_practising >= 15`, else `emerging` (unknown years = `emerging`). Computed in `app/services/artist_tier.py` on every read, never stored; artists cannot change it. Existing artists start on automatic (NULL override), so no data backfill. `tier` is on artist objects and on the artist block of artwork cards; `GET /artworks` and `GET /artists` take `tier=master|emerging`, `GET /artworks` also `max_price`. The guest teaser sample takes the newest 6 works of each tier (topped up to 12 with the newest overall).
 - **10g.** Guests may open the first VR gallery only (owner decision, issue #96). "First" is the first published exhibition in the public list order (`sort_order`, then `created_at`, then id), so reordering rotates it. A logged-out visitor sees everything hung in that one (this replaces the 2026-11-22 teaser limit for it alone); every other gallery is `locked`: title, description and cover, but no tour URL and no artworks. Signed-in users see all. Non-public works and artists (rule 10f, deactivation) stay hidden in every gallery. Enforced on the server.
 
 **Auctions**
@@ -131,12 +132,15 @@ CREATE TABLE artist_profiles (
   website_url     TEXT,
   instagram       TEXT,
   cover_image_url TEXT,
+  tier_override   TEXT CHECK (tier_override IN ('master', 'emerging')),  -- NULL = automatic
   is_featured     BOOLEAN NOT NULL DEFAULT false,
   approved_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ```
+
+The artist tier (rule 10h) is derived from `years_practising` and `tier_override`, never stored.
 
 ### 3.4 artist_applications + application_works
 
@@ -537,10 +541,10 @@ The `user` object returned by register, login, google and password change/set, a
 ### 4.2 Public catalogue
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/artworks` | Filters: `listing_type`, `category`, `artist_id`, `min_price`, `max_price`, `q`, `sort=newest\|price_asc\|price_desc\|ending_soon`. Only `status IN ('published','reserved','sold')` |
+| GET | `/artworks` | Filters: `listing_type`, `category`, `artist_id`, `min_price`, `max_price`, `tier=master\|emerging`, `q`, `sort=newest\|price_asc\|price_desc\|ending_soon`. Only `status IN ('published','reserved','sold')` |
 | GET | `/artworks/{slug}` | Full detail incl. images, artist summary, and embedded auction (current bid, bid count, `ends_at`) |
 | GET | `/artworks/featured` | Powers the home page: returns `{sale: [...3], auction: [...3], display: [...3]}` in one call |
-| GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works. Only publicly visible artists (rule 10f); others are absent / `404`. Both include the artist's nullable `avatar_url` |
+| GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works. Only publicly visible artists (rule 10f); others are absent / `404`. Both include the artist's nullable `avatar_url` and effective `tier` (rule 10h); `/artists` takes `tier=master\|emerging` |
 | GET | `/exhibitions` · `/exhibitions/{slug}` | VR gallery listings. Each gallery has a `viewer_kind` (`vendor_embed` returns `vr_tour_url`; `first_party` returns `artworks[]` ordered by `wall_position`, and the frontend builds buy links from artwork `slug`). Ordered by `sort_order`. Guests may open only the first published gallery, in full; the others are returned `locked` (rule 10g). Detail in `docs/API_REFERENCE.md` |
 | GET | `/testimonials` | Home page |
 
@@ -632,7 +636,7 @@ One answer per question; a follow-up is a new question.
 | HTML panel | `/admin/orders*` | Orders list with status filter and a "paid, needs refund" view, detail, mark fulfilled, cancel a pending order (both audit logged), CSV export. A reserved work with a pending order cannot be status-changed by hand. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | POST | `/admin/auctions/{id}/cancel` · `/admin/bids/{id}/retract` | Rules 14, 9 |
 | HTML panel | `/admin/artists*` | Admin-created artists (account + profile + photo + one-time temporary password), attach a profile to an existing buyer, reissue a temporary password. Not part of the JSON API; see `docs/API_REFERENCE.md` |
-| HTML panel | `/admin/artists/{artist_profile_id}/edit` | Edit an existing artist's display name, primary medium, years practising, statement, location and photo (rules as `PATCH /me/artist-profile`). Slug, account email, website and Instagram are not touched. Refuses a stale form; audit logged. Not part of the JSON API |
+| HTML panel | `/admin/artists/{artist_profile_id}/edit` | Edit an existing artist's display name, primary medium, years practising, statement, location, tier (rule 10h) and photo (rules as `PATCH /me/artist-profile`). Slug, account email, website and Instagram are not touched. Refuses a stale form; audit logged. Not part of the JSON API |
 | HTML panel | `/admin/artists/{artist_profile_id}/bulk-artworks*` | Bulk-add drafts from photos (12 per batch), review grid with per-row publish (rules 8, 10), CSV details import with preview. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | CRUD | `/admin/exhibitions` · `/admin/testimonials` | Content. **Not built as JSON:** galleries are managed through the HTML admin panel (`/admin/exhibitions*`, see `docs/API_REFERENCE.md`); testimonials have no admin yet |
 

@@ -198,7 +198,7 @@ def test_get_profile_shape_and_isolation(h, api):
         "display_name": "Artist One", "slug": "artist-one", "primary_medium": "Oil",
         "years_practising": 3, "statement": "Hi", "website_url": "https://a.example",
         "instagram": "@a", "location": "Pune", "avatar_url": "https://g.example/a.jpg",
-        "cover_image_url": None,
+        "cover_image_url": None, "tier": "emerging",
     }
     two = api.get(PROFILE, headers=auth(uid2)).json()
     assert (two["display_name"], two["location"]) == ("Artist Two", "Delhi")

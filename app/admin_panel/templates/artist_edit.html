@@ -38,6 +38,16 @@
       {% if errors.location %}<span class="field-error">{{ errors.location }}</span>{% endif %}
     </label>
 
+    <label>Tier
+      <select name="tier">
+        <option value="" {% if not tier_value %}selected{% endif %}>Automatic (Master at 15+ years)</option>
+        <option value="master" {% if tier_value == "master" %}selected{% endif %}>Master</option>
+        <option value="emerging" {% if tier_value == "emerging" %}selected{% endif %}>Emerging</option>
+      </select>
+      {% if errors.tier %}<span class="field-error">{{ errors.tier }}</span>{% endif %}
+      <small>Current tier: {{ current_tier|capitalize }}. Shown publicly as a Master Artist badge or in the Emerging section. Only admins can change it.</small>
+    </label>
+
     <h2>Profile photo</h2>
     {% if account.avatar_url %}
       <p><img src="{{ account.avatar_url }}" alt="Current profile photo" width="120" height="120" style="object-fit:cover"></p>

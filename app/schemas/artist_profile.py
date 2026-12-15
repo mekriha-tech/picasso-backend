@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -12,6 +14,8 @@ class ArtistProfileOut(BaseModel):
     location: str | None
     avatar_url: str | None
     cover_image_url: str | None
+    # Read-only: set by an admin or derived from years practising. PATCH ignores it.
+    tier: Literal["master", "emerging"]
 
 
 class ArtistProfileUpdate(BaseModel):
