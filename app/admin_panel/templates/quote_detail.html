@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Shipping quote{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a><a href="/admin/notifications">Send notification</a>{{ orders_link(request) }}{{ questions_link(request) }}{{ quotes_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <p><a href="/admin/quotes">&larr; Shipping quotes</a></p>
+  <h1>Shipping quote: {{ a.title }}</h1>
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <p><strong>Status:</strong> <span class="badge">{{ q.status }}</span>, asked {{ q.created_at.strftime("%Y-%m-%d %H:%M") }} UTC</p>
+  <h2>Artwork</h2>
+  <p><a href="/admin/artworks/{{ a.id }}/edit">{{ a.title }}</a> by {{ r.artist_name }} (now {{ a.status.value }})</p>
+  <p><strong>Size:</strong> {% if a.width_cm and a.height_cm %}{{ a.width_cm }} x {{ a.height_cm }} cm (width x height){% else %}no measurements on file{% endif %}{% if a.dimensions %}; {{ a.dimensions }}{% endif %}</p>
+  <h2>Ship to</h2>
+  {% set s = q.shipping_address %}
+  <p>{{ q.shipping_name }}<br>{{ s.line1 }}<br>{% if s.line2 %}{{ s.line2 }}<br>{% endif %}{{ s.city }}{% if s.state %}, {{ s.state }}{% endif %} {{ s.postal_code or "" }}<br><strong>Country:</strong> {{ q.country }}</p>
+  <p><strong>Phone:</strong> {{ q.shipping_phone }}</p>
+  <p><strong>Account:</strong> {{ r.buyer_name }} (<a href="mailto:{{ r.buyer_email }}">{{ r.buyer_email }}</a>){% if r.buyer_phone %}, {{ r.buyer_phone }}{% endif %}</p>
+
+  {% if q.status == "requested" %}
+    <h2>Send a quote</h2>
+    <p><strong>Artwork price now:</strong> INR {{ money(a.price) }} (fixed for the buyer when you send)</p>
+    <form class="form-grid" method="post" action="/admin/quotes/{{ q.id }}/preview">
+      {{ csrf_field(request) }}
+      <input type="hidden" name="seen_price" value="{{ money(a.price) }}">
+      <label>Shipping cost in INR (digits only) <input name="shipping" inputmode="decimal" required></label>
+      <label>Note to the buyer (optional) <textarea name="note" rows="3" maxlength="{{ max_text }}"></textarea></label>
+      <button type="submit">Check total</button>
+    </form>
+  {% elif q.artwork_price is not none %}
+    <h2>Quoted</h2>
+    <p>Artwork INR {{ money(q.artwork_price) }} + shipping INR {{ money(q.shipping_amount) }} = <strong>INR {{ money(q.artwork_price + q.shipping_amount) }}</strong></p>
+    <p>Sent {{ q.quoted_at.strftime("%Y-%m-%d %H:%M") }} UTC, valid until {{ q.expires_at.strftime("%Y-%m-%d %H:%M") }} UTC.</p>
+    {% if q.owner_note %}<p style="white-space: pre-wrap"><strong>Note:</strong> {{ q.owner_note }}</p>{% endif %}
+  {% endif %}
+  {% if q.decline_reason %}<p style="white-space: pre-wrap"><strong>Declined:</strong> {{ q.decline_reason }}</p>{% endif %}
+  {% if r.orders %}
+    <h2>Orders from this quote</h2>
+    <ul>{% for o in r.orders %}<li><a href="/admin/orders/{{ o.id }}">{{ o.order_number }}</a> ({{ o.status.value }})</li>{% endfor %}</ul>
+  {% endif %}
+  {% if q.status in ("requested", "quoted") %}
+    <h2>Decline</h2>
+    <form class="form-grid" method="post" action="/admin/quotes/{{ q.id }}/decline">
+      {{ csrf_field(request) }}
+      <label>Reason (the buyer sees it) <textarea name="reason" rows="3" maxlength="{{ max_text }}" required></textarea></label>
+      <button type="submit">{{ "Withdraw quote" if q.status == "quoted" else "Decline request" }}</button>
+    </form>
+  {% endif %}
+{% endblock %}

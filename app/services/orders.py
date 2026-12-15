@@ -39,6 +39,7 @@ from app.models.order import (
 from app.models.user import User
 from app.services import artworks as artworks_service
 from app.services import notifications as notifications_service
+from app.services import quote_state
 from app.services.pagination import decode_cursor, encode_cursor
 from app.services.payment_provider import (
     CURRENCY, PROVIDER_NAME, PaymentProvider, ProviderRejectedError, ProviderUnavailableError,
@@ -68,6 +69,10 @@ EXPIRED_PAID = (
 )
 NOT_CANCELLABLE = "Only an order awaiting payment can be cancelled"
 NOT_FULFILLABLE = "Only a paid order can be marked fulfilled"
+PENDING_OVERSEAS = (
+    "You have an overseas order for this artwork awaiting payment. Complete it from your "
+    "shipping quotes, or wait for it to expire."
+)
 INVALID_CURSOR = "Invalid cursor"
 
 
@@ -155,10 +160,16 @@ def _cancel(order: Order, artwork: Artwork) -> None:
 
 
 def mark_paid(order: Order, artwork: Artwork, now: datetime) -> None:
-    """The one place an order becomes paid: rule 20 with the amount actually charged."""
+    """The one place an order becomes paid: rule 20 with the amount actually charged for the
+    work (shipping is not part of the sale price)."""
     order.status = OrderStatus.paid
     order.paid_at = now
-    artworks_service.apply_status(artwork, ArtworkStatus.sold, sold_price=order.amount)
+    artworks_service.apply_status(artwork, ArtworkStatus.sold, sold_price=artwork_amount(order))
+
+
+def artwork_amount(order: Order) -> Decimal:
+    """The price of the work within the total charged."""
+    return Decimal(order.amount) - Decimal(order.shipping_amount)
 
 
 async def has_other_live_order(db: AsyncSession, artwork_id: uuid.UUID, order_id: uuid.UUID) -> bool:
@@ -278,6 +289,73 @@ async def _artist_is_active(db: AsyncSession, artwork: Artwork) -> bool:
     ).scalar_one_or_none() is True
 
 
+async def cancel_stale_orders(db: AsyncSession, artwork: Artwork, now: datetime) -> None:
+    """Lazy expiry (rule 19) while the artwork is locked, so a stale reservation never blocks a
+    sale. The caller commits."""
+    stale = (
+        await db.execute(
+            select(Order).where(
+                Order.artwork_id == artwork.id, Order.status == OrderStatus.pending_payment,
+                Order.payment_due_at <= now,
+            ).with_for_update().execution_options(populate_existing=True)
+        )
+    ).scalars().all()
+    for order in stale:
+        _cancel(order, artwork)
+        await notifications_service.order_cancelled(db, order, artwork, expired=True)
+    await db.flush()  # autoflush is off; the next query must see the cancellations
+
+
+async def pending_order_of(db: AsyncSession, buyer_id: uuid.UUID, artwork_id: uuid.UUID) -> Order | None:
+    """The buyer's unpaid order for this artwork, locked. The caller holds the artwork lock."""
+    return (
+        await db.execute(
+            select(Order).where(
+                Order.artwork_id == artwork_id, Order.buyer_id == buyer_id,
+                Order.status == OrderStatus.pending_payment,
+            ).with_for_update().execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+
+
+async def resume_order(db: AsyncSession, order: Order, artwork: Artwork) -> PurchaseResult:
+    """The same order and payment again. Commits."""
+    payment = (await db.execute(select(Payment).where(Payment.order_id == order.id))).scalars().one()
+    await db.commit()
+    return PurchaseResult(order, payment, artwork, created=False)
+
+
+async def reserve_new_order(
+    db: AsyncSession, *, buyer_id: uuid.UUID, artwork: Artwork, amount: Decimal,
+    details: ShippingDetails, now: datetime, shipping_amount: Decimal = Decimal("0"),
+    quote_id: uuid.UUID | None = None,
+) -> PurchaseResult:
+    """Create the pending order and reserve the artwork. The caller holds the artwork lock and has
+    decided the server-side `amount` (the total to charge). Commits."""
+    to_paise(amount)  # refuse a price we cannot charge before reserving anything
+    order = Order(
+        order_number=await _unique_order_number(db, now),
+        buyer_id=buyer_id, artwork_id=artwork.id, artist_id=artwork.artist_id,
+        source=OrderSource.direct, status=OrderStatus.pending_payment, amount=amount,
+        shipping_amount=shipping_amount, shipping_country=details.address["country"],
+        quote_id=quote_id, payment_due_at=now + PAYMENT_WINDOW,
+    )
+    _apply_shipping(order, details)
+    payment = Payment(provider=PROVIDER_NAME, status=PaymentStatus.created, amount=amount)
+    try:
+        db.add(order)
+        await db.flush()
+        payment.order_id = order.id
+        db.add(payment)
+        artworks_service.apply_status(artwork, ArtworkStatus.reserved)
+        await db.commit()
+    except IntegrityError:
+        # one_live_order_per_artwork: someone else holds a live order.
+        await db.rollback()
+        raise OrderError(409, UNAVAILABLE)
+    return PurchaseResult(order, payment, artwork, created=True)
+
+
 def _apply_shipping(order: Order, details: ShippingDetails) -> None:
     order.shipping_name = details.name
     order.shipping_phone = details.phone
@@ -303,35 +381,16 @@ async def _reserve_and_create(
         await db.commit()
         raise OrderError(403, OWN_ARTWORK)
 
-    # Lazy expiry (rule 19) while the artwork is locked, so a stale reservation never blocks a sale.
-    stale = (
-        await db.execute(
-            select(Order).where(
-                Order.artwork_id == artwork.id, Order.status == OrderStatus.pending_payment,
-                Order.payment_due_at <= now,
-            ).with_for_update().execution_options(populate_existing=True)
-        )
-    ).scalars().all()
-    for order in stale:
-        _cancel(order, artwork)
-        await notifications_service.order_cancelled(db, order, artwork, expired=True)
-    await db.flush()  # autoflush is off; the next query must see the cancellations
+    await cancel_stale_orders(db, artwork, now)
 
-    mine = (
-        await db.execute(
-            select(Order).where(
-                Order.artwork_id == artwork.id, Order.buyer_id == user.id,
-                Order.status == OrderStatus.pending_payment,
-            ).with_for_update().execution_options(populate_existing=True)
-        )
-    ).scalars().first()
+    mine = await pending_order_of(db, user.id, artwork.id)
     if mine is not None:
-        payment = (
-            await db.execute(select(Payment).where(Payment.order_id == mine.id))
-        ).scalars().one()
+        if mine.quote_id is not None:
+            # Its address was priced; a domestic address must not replace it.
+            await db.commit()
+            raise OrderError(409, PENDING_OVERSEAS)
         _apply_shipping(mine, details)
-        await db.commit()
-        return PurchaseResult(mine, payment, artwork, created=False)
+        return await resume_order(db, mine, artwork)
 
     if artwork.status != ArtworkStatus.published:
         await db.commit()  # keeps any lazy expiry above
@@ -340,28 +399,10 @@ async def _reserve_and_create(
         await db.commit()
         raise OrderError(409, NOT_FOR_SALE)
 
-    amount = Decimal(artwork.price)
-    to_paise(amount)  # refuse a price we cannot charge before reserving anything
-    order = Order(
-        order_number=await _unique_order_number(db, now),
-        buyer_id=user.id, artwork_id=artwork.id, artist_id=artwork.artist_id,
-        source=OrderSource.direct, status=OrderStatus.pending_payment, amount=amount,
-        payment_due_at=now + PAYMENT_WINDOW,
+    return await reserve_new_order(
+        db, buyer_id=user.id, artwork=artwork, amount=Decimal(artwork.price),
+        details=details, now=now,
     )
-    _apply_shipping(order, details)
-    payment = Payment(provider=PROVIDER_NAME, status=PaymentStatus.created, amount=amount)
-    try:
-        db.add(order)
-        await db.flush()
-        payment.order_id = order.id
-        db.add(payment)
-        artworks_service.apply_status(artwork, ArtworkStatus.reserved)
-        await db.commit()
-    except IntegrityError:
-        # one_live_order_per_artwork: someone else holds a live order.
-        await db.rollback()
-        raise OrderError(409, UNAVAILABLE)
-    return PurchaseResult(order, payment, artwork, created=True)
 
 
 async def _attach_provider_order(db: AsyncSession, order_id: uuid.UUID, provider_order_id: str) -> str:
@@ -422,6 +463,14 @@ async def purchase_artwork(
     """POST /artworks/{id}/purchase. Commits (several short transactions, see the module doc)."""
     now = now or utcnow()
     result = await _reserve_and_create(db, user, artwork_id, details, now)
+    return result, await open_checkout(db, result, provider)
+
+
+async def open_checkout(
+    db: AsyncSession, result: PurchaseResult, provider: PaymentProvider
+) -> CheckoutSession:
+    """Make sure the order has a Razorpay order for its stored total. A failure releases the
+    reservation. Commits."""
     order, payment = result.order, result.payment
     paise = to_paise(order.amount)
     number, order_id = order.order_number, order.id  # a failed cleanup may roll back and expire `order`
@@ -444,7 +493,7 @@ async def purchase_artwork(
             log.warning("razorpay refused order creation for %s", number)
             raise OrderError(502, PROVIDER_REFUSED)
         provider_order_id = await _attach_provider_order(db, order_id, created.id)
-    return result, CheckoutSession(provider.key_id, provider_order_id, paise, CURRENCY)
+    return CheckoutSession(provider.key_id, provider_order_id, paise, CURRENCY)
 
 
 # ---- paying ----
@@ -506,6 +555,7 @@ async def settle_captured_payment(
 
     if order.status == OrderStatus.pending_payment:
         mark_paid(order, artwork, now)
+        await quote_state.sold(db, order, artwork)
         await notifications_service.order_paid(db, order, artwork)
         return SettleResult("paid", order)
     if order.status in (OrderStatus.paid, OrderStatus.fulfilled):
@@ -520,8 +570,11 @@ async def settle_captured_payment(
             and artwork.listing_type == ListingType.sale
             and await _artist_is_active(db, artwork)
             and not await has_other_live_order(db, artwork.id, order.id)
+            # The owner has since declined the quote this order was paying.
+            and not (order.quote_id and await quote_state.withdrawn_by_owner(db, order.quote_id))
         ):
             mark_paid(order, artwork, now)
+            await quote_state.sold(db, order, artwork)
             await notifications_service.order_paid(db, order, artwork)
             return SettleResult("revived", order)
         return SettleResult("needs_refund", order)
@@ -705,13 +758,18 @@ def buyer_view(order: Order, artwork: Artwork, artist_name: str | None, payment:
     return {
         "id": order.id, "order_number": order.order_number, "status": order.status.value,
         "source": order.source.value, "amount": money(order.amount), "currency": CURRENCY,
+        "artwork_amount": money(artwork_amount(order)),
+        "shipping_amount": money(order.shipping_amount),
+        "shipping_country": order.shipping_country, "quote_id": order.quote_id,
         "artwork": {
             "id": artwork.id, "slug": artwork.slug, "title": artwork.title,
             "primary_image_url": artwork.primary_image_url, "artist_name": artist_name,
             "artist": {"display_name": artist_name},
         },
         "shipping_name": order.shipping_name, "shipping_phone": order.shipping_phone,
-        "shipping_address": order.shipping_address,
+        # Two fields so that `shipping_address` keeps its documented (Indian) shape.
+        "shipping_address": order.shipping_address if order.shipping_country == "IN" else None,
+        "overseas_address": order.shipping_address if order.shipping_country != "IN" else None,
         "payment_status": payment.status.value if payment else None,
         "payment_due_at": order.payment_due_at, "paid_at": order.paid_at,
         "fulfilled_at": order.fulfilled_at, "created_at": order.created_at,
@@ -722,7 +780,8 @@ def artist_view(order: Order, artwork: Artwork) -> dict:
     """What the artist sees of a sale: nothing about the buyer (the owner ships the work)."""
     return {
         "order_number": order.order_number, "status": order.status.value,
-        "amount": money(order.amount), "currency": CURRENCY,
+        # The price of the work, without shipping (which would hint at where the buyer is).
+        "amount": money(artwork_amount(order)), "currency": CURRENCY,
         "artwork": {
             "id": artwork.id, "slug": artwork.slug, "title": artwork.title,
             "primary_image_url": artwork.primary_image_url,

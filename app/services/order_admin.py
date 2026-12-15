@@ -34,6 +34,7 @@ FILTER_LABELS = {
 CSV_COLUMNS = (
     "Order number", "Date", "Artwork", "Artist", "Buyer name", "Buyer email", "Phone",
     "Shipping address", "Amount", "Currency", "Status", "Razorpay payment id",
+    "Shipping amount", "Country",
 )
 REASON_CANCELLED_CAPTURED = "Payment captured on a cancelled order"
 REASON_ANOMALY = "Payment anomaly (amount, currency or duplicate payment)"
@@ -60,9 +61,11 @@ def normalise_filter(value: str | None) -> str:
 
 
 def format_address(address: dict | None) -> str:
-    """One line: 'line1, line2, city, state pincode, country'. Tolerates missing keys."""
+    """One line: 'line1, line2, city, state pincode, country' (overseas: postal_code). Tolerates
+    missing keys."""
     a = address or {}
-    place = " ".join(p for p in (str(a.get("state") or "").strip(), str(a.get("pincode") or "").strip()) if p)
+    code = a.get("pincode") or a.get("postal_code")
+    place = " ".join(p for p in (str(a.get("state") or "").strip(), str(code or "").strip()) if p)
     parts = [a.get("line1"), a.get("line2"), a.get("city"), place, a.get("country")]
     return ", ".join(str(p).strip() for p in parts if p and str(p).strip())
 
@@ -250,6 +253,7 @@ def orders_csv(rows: list[OrderRow]) -> str:
             format_address(o.shipping_address), orders_service.money(o.amount),
             orders_service.CURRENCY, o.status.value,
             r.payment.provider_payment_id if r.payment else "",
+            orders_service.money(o.shipping_amount), o.shipping_country,
         )]
         cells[6] = phone_cell(o.shipping_phone)
         writer.writerow(cells)

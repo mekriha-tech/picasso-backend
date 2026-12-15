@@ -22,6 +22,7 @@ from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork
 from app.models.notification import Notification
 from app.models.order import Order
+from app.models.shipping_quote import ShippingQuote
 from app.services.pagination import decode_cursor, encode_cursor
 
 DeliveryChannel = Callable[[AsyncSession, Notification], Awaitable[None]]
@@ -171,6 +172,39 @@ async def question_answered(db: AsyncSession, question_id: uuid.UUID, user_id: u
         db, user_id, "question_answered",
         title="Your question was answered", body="Open your questions to read the reply.",
         link_url="/questions", dedupe_key=f"question:{question_id}:answered",
+    )
+
+
+# ---- shipping quotes (issue #102) ----
+
+async def _quote_buyer(
+    db: AsyncSession, quote: ShippingQuote, kind: str, title: str, body: str
+) -> None:
+    await notify(
+        db, quote.buyer_id, kind, title=title, body=body, link_url="/quotes",
+        dedupe_key=f"quote:{quote.id}:{kind}",
+    )
+
+
+async def quote_ready(db: AsyncSession, quote: ShippingQuote, artwork: Artwork) -> None:
+    until = f"{quote.expires_at.day} {quote.expires_at:%B %Y}"
+    await _quote_buyer(
+        db, quote, "shipping_quote_ready", "Your shipping quote is ready",
+        f"Shipping for \u201c{artwork.title}\u201d has been quoted. See the total and pay by {until}.",
+    )
+
+
+async def quote_declined(db: AsyncSession, quote: ShippingQuote, artwork: Artwork) -> None:
+    await _quote_buyer(
+        db, quote, "shipping_quote_declined", "Your shipping quote request was declined",
+        f"\u201c{artwork.title}\u201d: {quote.decline_reason}",
+    )
+
+
+async def quote_closed(db: AsyncSession, quote: ShippingQuote, artwork: Artwork) -> None:
+    await _quote_buyer(
+        db, quote, "shipping_quote_closed", "Your shipping quote was closed",
+        f"\u201c{artwork.title}\u201d is no longer available, so your quote was closed.",
     )
 
 

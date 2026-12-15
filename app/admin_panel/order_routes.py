@@ -17,6 +17,7 @@ from app.models.user import User
 from app.services import order_admin
 from app.services import orders as orders_service
 from app.services import questions as questions_service
+from app.services import shipping_quotes as quotes_service
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -39,7 +40,7 @@ async def load_nav_counts(
     admin: User = Depends(get_session_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Fills the badges on the nav's Orders and Questions links. A failure here must never break
+    """Fills the badges on the nav's Orders, Questions and Shipping quotes links. A failure here must never break
     a page."""
     try:
         request.state.orders_attention = await order_admin.attention_count(db)
@@ -51,6 +52,11 @@ async def load_nav_counts(
     except Exception:  # noqa: BLE001
         log.exception("could not count open questions")
         request.state.questions_open = None
+    try:
+        request.state.quotes_open = await quotes_service.pending_count(db)
+    except Exception:  # noqa: BLE001
+        log.exception("could not count waiting shipping quotes")
+        request.state.quotes_open = None
 
 
 def _detail_url(order_id: uuid.UUID, *, error: str | None = None, notice: str | None = None) -> str:
@@ -127,7 +133,7 @@ async def order_detail(
         {
             "detail": detail, "r": detail.row, "o": detail.row.order, "notice": notice,
             "error": error, "format_address": order_admin.format_address,
-            "money": orders_service.money,
+            "money": orders_service.money, "artwork_amount": orders_service.artwork_amount,
         },
     )
 

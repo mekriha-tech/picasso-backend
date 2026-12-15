@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Shipping quotes{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a><a href="/admin/notifications">Send notification</a>{{ orders_link(request) }}{{ questions_link(request) }}{{ quotes_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <h1>Shipping quotes</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="get">
+    <select name="status">
+      {% for value, label in filters %}
+        <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+  </form>
+  <p>{{ total }} request{{ "" if total == 1 else "s" }}</p>
+  <table>
+    <tr><th>Asked</th><th>Artwork</th><th>Size</th><th>Destination</th><th>Buyer</th><th>Shipping</th><th>Status</th></tr>
+    {% for r in rows %}
+      {% set q = r.quote %}{% set a = r.artwork %}
+      <tr>
+        <td><a href="/admin/quotes/{{ q.id }}">{{ q.created_at.strftime("%Y-%m-%d %H:%M") }} UTC</a></td>
+        <td>{{ a.title }}<br>{{ r.artist_name }}</td>
+        <td>{% if a.width_cm and a.height_cm %}{{ a.width_cm }} x {{ a.height_cm }} cm<br>{% endif %}{{ a.dimensions or "" }}</td>
+        <td>{{ q.shipping_address.city }}, {{ q.country }}</td>
+        <td>{{ r.buyer_name }}<br>{{ r.buyer_email }}</td>
+        <td>{{ "INR " ~ money(q.shipping_amount) if q.shipping_amount is not none else "-" }}</td>
+        <td><span class="badge">{{ q.status }}</span></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7">No requests here.</td></tr>
+    {% endfor %}
+  </table>
+  <p>
+    {% if page > 1 %}<a href="{{ page_url(page - 1) }}">&larr; Previous</a>{% endif %}
+    Page {{ page }} of {{ pages }}
+    {% if page < pages %}<a href="{{ page_url(page + 1) }}">Next &rarr;</a>{% endif %}
+  </p>
+{% endblock %}
