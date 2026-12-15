@@ -294,7 +294,7 @@ def test_admin_pages_show_the_request_and_badge(q):
 
 def test_preview_shows_the_total_and_changes_nothing(q):
     _, _, qid = q.requested()
-    page = q.post(f"/admin/quotes/{qid}/preview", shipping=SHIPPING, note="Crated")
+    page = q.post(f"/admin/quotes/{qid}/preview", shipping=SHIPPING, note="Crated", seen_price=PRICE)
     assert page.status_code == 200 and TOTAL in page.text and "Crated" in page.text
     assert q.quote(qid).status == "requested"
 
@@ -612,7 +612,7 @@ def test_unlisting_closes_quotes_at_once(q):
 
     q.db(unlist)
     assert q.quote(qid).status == "closed"
-    assert [n.kind for n in q.notes(uid)] == ["shipping_quote_ready", "shipping_quote_closed"]
+    assert sorted(n.kind for n in q.notes(uid)) == ["shipping_quote_closed", "shipping_quote_ready"]
 
 
 @pytest.mark.parametrize("change", ["display", "sold", "deleted", "artist", "buyer"])

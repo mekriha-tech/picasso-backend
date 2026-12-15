@@ -1035,6 +1035,16 @@ from the JSON API above:
     lists by status (default open, longest waiting first); the detail page shows name, email,
     phone (profile, else latest artist application) and the artwork, with a reply box and "Close
     without reply". A question can be answered or closed once. POSTs need the CSRF token.
+  - **Shipping quotes** (issue #102; nav badge = requests waiting for a price): `GET /admin/quotes`
+    (`?status=requested|quoted|paid|declined|expired|closed|all`, default `requested`, `?page=`),
+    `GET /admin/quotes/{id}` (artwork, size, destination, buyer name/email/phone, form),
+    `POST /admin/quotes/{id}/preview` (shows artwork + shipping = total, changes nothing),
+    `POST /admin/quotes/{id}/send` (`shipping`, `note`, `seen_price`; fixes the artwork's current
+    price and the shipping for 7 days, notifies the buyer; refused if the price changed since the
+    page was opened), `POST /admin/quotes/{id}/decline` (`reason`, required; also withdraws a sent
+    quote unless its order is awaiting payment). CSRF required (`403` without); sending and
+    declining write `admin_audit_log` (`shipping_quote_sent` / `shipping_quote_declined`, target =
+    the buyer, with the artwork id). Not part of the JSON API.
   - **Orders** (issue #73; linked from every page, the nav shows a badge with the number of orders
     needing attention: paid and not yet shipped, plus those needing a refund):
     - `GET /admin/orders` (`?status=all|pending_payment|paid|fulfilled|cancelled|refunded|needs_refund`,
@@ -1042,6 +1052,8 @@ from the JSON API above:
       artwork (link), artist name and email (to pay), ship-to name, phone and full address, buyer
       account name and email, amount, status, Razorpay payment id. `needs_refund` also lists payment
       events that matched no order.
+    - Orders from a shipping quote show artwork price + shipping = total, the country and a link to
+      the quote; the CSV gains two trailing columns, `Shipping amount` and `Country`.
     - `GET /admin/orders/{id}` - buyer, full address, artwork and artist, amount, payment status
       and Razorpay ids, a timeline, the order's `payment_events` (anomalies highlighted) and the
       admin actions taken. Unknown id redirects to the list with an error.
@@ -1535,12 +1547,113 @@ time a row was read.
 | `order_fulfilled` | buyer | admin marks it shipped | `Your order has been shipped` / `Order {number} for “{title}” is on its way.` | `/orders/{id}` |
 | `order_cancelled` | buyer | admin cancels, or the payment window expires | `Your order was cancelled` / `Order {number} for “{title}” was cancelled.` (expiry: `... was cancelled because payment was not completed in time.`) | `/orders/{id}` |
 | `question_answered` | the user who asked | admin replies | `Your question was answered` / `Open your questions to read the reply.` | `/questions` |
+| `shipping_quote_ready` | buyer | owner sends a quote (issue #102) | `Your shipping quote is ready` / `Shipping for “{title}” has been quoted. See the total and pay by {date}.` | `/quotes` |
+| `shipping_quote_declined` | buyer | owner declines or withdraws | `Your shipping quote request was declined` / `“{title}”: {reason}` | `/quotes` |
+| `shipping_quote_closed` | buyer | artwork sold or withdrawn | `Your shipping quote was closed` / `“{title}” is no longer available, so your quote was closed.` | `/quotes` |
 | `order_refunded` | buyer | full `refund.processed` | `Your payment was refunded` / `The payment for order {number} (“{title}”) has been refunded.` | `/orders/{id}` |
 | `admin_message` | the users the admin chose (issue #100) | admin sends from the panel | written by the admin: title up to 100 characters, body up to 500 | an internal path, or `null` |
 
 No notification for: a checkout that never started because Razorpay failed (the buyer already got
 the error), a partial refund, or an admin publishing a work the artist never submitted (bulk add,
 direct publish).
+
+### Overseas shipping quotes (`/me/shipping-quotes*`, Bearer auth, issue #102)
+
+Buyers outside India ask for a shipping quote per order; the owner prices it in the admin panel;
+the buyer pays on the site in **INR** (Razorpay). Indian checkout (`POST /artworks/{id}/purchase`)
+is unchanged. Auth, `403 password_change_required` and `Cache-Control: private, no-store` are as for
+notifications. Errors are `{"detail": "<message>"}`; every message below is user-facing copy except
+FastAPI's own `422` list shape.
+
+**Quote statuses:** `requested` (waiting for the owner), `quoted` (price fixed, payable until
+`expires_at`, 7 days), `declined` (owner's `decline_reason`), `expired`, `closed` (the artwork was
+sold or withdrawn, or an account was deactivated), `paid`. `requested` and `quoted` are the open
+states. A quote does NOT reserve the artwork; the order made from it does (same 30-minute window).
+
+#### `POST /api/v1/me/shipping-quotes`
+
+```json
+{ "artwork_id": "0b7e...", "shipping_name": "Jane Doe", "shipping_phone": "+44 7700 900123",
+  "address": { "line1": "221B Baker Street", "line2": null, "city": "London", "state": null,
+               "postal_code": "NW1 6XE", "country": "GB" } }
+```
+`line2`, `state`, `postal_code` optional. `shipping_phone` must start with `+` and the country code
+(8 to 15 digits; spaces, dots, dashes, brackets allowed); stored and returned as `+447700900123`.
+`country` is an ISO 3166-1 alpha-2 code (case-insensitive, returned upper case), never `IN`.
+Invalid input is `422` (FastAPI shape; messages: `Enter the phone number with its country code, for
+example +44 7700 900123`, `Choose a country outside India. Buyers in India can check out directly.`,
+`Enter a valid two-letter country code`).
+
+`201` with a quote (below). Sending the identical request again while it is open returns `200` with
+the same quote. Errors: `401`; `403` `You can't buy your own artwork`; `404` `Artwork not found`
+(draft, unlisted, removed, unknown, or the artist is deactivated); `409` `This artwork is no longer
+available` (reserved or sold); `409` `This artwork is not for sale at a fixed price`; `409` `You
+already have an open quote request for this artwork` (open, with a different address); `409` `You
+already have 5 open quote requests. Please wait for one to be answered or to expire before asking
+for another.`
+
+```json
+{ "id": "5d1c...", "status": "quoted",
+  "artwork": { "id": "0b7e...", "slug": "niyantran", "title": "Niyantran",
+               "primary_image_url": "...", "artist_name": "Elena Frost",
+               "artist": { "display_name": "Elena Frost" } },
+  "shipping_name": "Jane Doe", "shipping_phone": "+447700900123",
+  "address": { "line1": "221B Baker Street", "line2": null, "city": "London", "state": null,
+               "postal_code": "NW1 6XE", "country": "GB" },
+  "currency": "INR", "artwork_price": "16000.10", "shipping_amount": "4500.50", "total": "20500.60",
+  "note": "Shipped crated.", "decline_reason": null,
+  "quoted_at": "2026-12-13T10:00:00Z", "expires_at": "2026-12-20T10:00:00Z",
+  "created_at": "2026-12-12T18:00:00Z", "order_id": null }
+```
+`artwork_price`, `shipping_amount`, `total`, `note`, `quoted_at`, `expires_at` are `null` until
+quoted. Amounts are rupee strings with two decimals, fixed when the owner quoted (a later change of
+the artwork's price does not touch them). `order_id` is the quote's order while it is awaiting
+payment or has been paid (never a cancelled one). Statuses beyond the five you listed: `closed`.
+
+#### `GET /api/v1/me/shipping-quotes?limit=&cursor=`
+
+`{"items": [Quote...], "next_cursor": null}`, newest first (`limit` default 24, max 100;
+`400 {"detail": "Invalid cursor"}`). The caller's own quotes only. Reading releases the caller's
+stale quotes (expired, or closed because the work was withdrawn).
+
+#### `POST /api/v1/me/shipping-quotes/{id}/order`
+
+```json
+{ "accept_duties": true }
+```
+The buyer must tick that import duties and local taxes are theirs to pay; `accept_duties` must be
+the boolean `true`. There is no price field: the total is the stored `artwork_price + shipping_amount`
+and the address is the quoted one. Same response as `POST /artworks/{id}/purchase`: `201`
+`{"order": Order, "razorpay": {key_id, order_id, amount (integer paise), currency}}`, or `200` with
+the same order and Razorpay order when this quote already has an order awaiting payment (a double
+click, or resuming checkout). Then open Razorpay Checkout and call `POST /orders/{id}/pay` exactly as
+for a domestic order.
+
+Errors: `401`; `404` `Quote not found` (also another user's quote); `400` `Please accept that import
+duties and local taxes are yours to pay.`; `403` `You can't buy your own artwork`; `409` `This quote
+is not ready yet` (`requested`); `409` `This quote request was declined`; `409` `This quote was
+closed because the artwork is no longer available`; `409` `This quote has expired. Please request a
+new one.`; `409` `This quote has already been paid`; `409` `Another buyer is paying for this artwork
+right now. Please try again later.` (the quote stays valid); `409` `You already have an order for this
+artwork awaiting payment. Complete it or wait for it to expire.`; `503` `Payments are not available
+yet`; `503`/`502` as for purchase (the reservation is released). If the reservation lapses unpaid,
+call this again while the quote is valid to get a new order.
+
+#### Order additions (additive, every `Order`)
+
+`artwork_amount` (price of the work), `shipping_amount` (`"0.00"` for domestic), `shipping_country`
+(`"IN"` for domestic), `quote_id` (`null` for domestic), `overseas_address` (`{line1, line2, city,
+state, postal_code, country}`; `null` for domestic). `amount` stays the **total charged**
+(`artwork_amount + shipping_amount`). For an overseas order `shipping_address` is `null` (it keeps its
+Indian shape) and `overseas_address` is set. `POST /artworks/{id}/purchase` answers `409` `You have an
+overseas order for this artwork awaiting payment. Complete it from your shipping quotes, or wait for
+it to expire.` while the buyer has such an order. `GET /studio/orders` shows artists the artwork price
+(`amount` without shipping) and, as before, nothing about the buyer. The artwork's `sold_price` is the
+artwork price, not the total.
+
+Notifications (`link_url` `/quotes`): `shipping_quote_ready` (`Your shipping quote is ready`),
+`shipping_quote_declined` (`Your shipping quote request was declined`, body has the reason),
+`shipping_quote_closed` (`Your shipping quote was closed`). Expiry sends none.
 
 ### Questions (`/me/questions`, Bearer auth, issue #89)
 
