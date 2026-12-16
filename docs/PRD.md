@@ -359,7 +359,7 @@ CREATE TABLE shipping_quotes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   buyer_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   artwork_id UUID NOT NULL REFERENCES artworks(id) ON DELETE RESTRICT,
-  status TEXT NOT NULL DEFAULT 'requested',   -- requested | quoted | declined | expired | closed | paid
+  status TEXT NOT NULL DEFAULT 'requested',   -- requested | quoted | declined | expired | closed | cancelled | paid
   shipping_name TEXT NOT NULL, shipping_phone TEXT NOT NULL,   -- phone with country code
   shipping_address JSONB NOT NULL,            -- {line1, line2, city, state, postal_code, country}
   country TEXT NOT NULL,                      -- ISO alpha-2, CHECK <> 'IN'
@@ -375,8 +375,11 @@ CREATE UNIQUE INDEX one_open_quote_per_buyer_artwork ON shipping_quotes(buyer_id
 
 - **State machine:** `requested` -> `quoted` (owner; fixes price + shipping, valid 7 days) -> `paid`
   (its order is paid, including a late payment that revives the order). `requested`/`quoted` ->
-  `declined` (owner, with a reason; refused while the quote's order awaits payment), `expired`
-  (7 days after quoting; not while its order awaits payment), `closed` (the artwork is sold,
+  `declined` (owner, with a reason; refused while the quote's order awaits payment), `cancelled`
+  (the buyer, `POST /me/shipping-quotes/{id}/cancel`; refused while the quote's order awaits
+  payment, idempotent, frees the open-quote slot), `expired` (7 days after quoting, not while its
+  order awaits payment; or an unanswered `requested` quote after 14 days, which notifies the
+  buyer), `closed` (the artwork is sold,
   unlisted, removed, no longer a fixed-price sale, its artist or the buyer is deactivated; the buyer
   is notified). A quote does not reserve the artwork. At most one open quote per buyer and artwork,
   at most 5 open per buyer.
@@ -608,7 +611,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | --- | --- | --- |
 | GET | `/me/bids?tab=active\|won\|lost` | The account "Biddings" tab |
 | GET | `/me/orders` · `/me/orders/{id}` | Orders tab |
-| POST/GET | `/me/shipping-quotes` · POST `/me/shipping-quotes/{id}/order` | Overseas shipping quotes (issue #102, see 3.7 and `docs/API_REFERENCE.md`): request (`201`, same request again `200`), own list, and pay a quoted one (`{accept_duties: true}`, returns the same `{order, razorpay}` as purchase) |
+| POST/GET | `/me/shipping-quotes` · POST `/me/shipping-quotes/{id}/cancel` · POST `/me/shipping-quotes/{id}/order` | Overseas shipping quotes (issue #102, see 3.7 and `docs/API_REFERENCE.md`): request (`201`, same request again `200`), own list, cancel (`200`), and pay a quoted one (`{accept_duties: true}`, returns the same `{order, razorpay}` as purchase) |
 | GET/POST/DELETE | `/me/wishlist` · `/me/wishlist/{artwork_id}` | Wishlist toggle. Built: POST idempotent `200 {artwork_id, in_wishlist}`, DELETE idempotent `204`, GET cursor-paginated newest-added first; 500 items per user (`409 Your wishlist is full`); only publicly visible works can be added (`404 Artwork not found`). `in_wishlist` on every card reflects the signed-in caller. |
 | GET/PATCH | `/me/profile` | Profile tab |
 | GET | `/me/notifications` · POST `/me/notifications/read` | In-app notifications (issue #88). GET cursor-paginated newest first, `{items: [{id, kind, title, body, link_url, read_at, created_at}], next_cursor, unread_count}`. POST `{ids?: [...]}` marks the caller's own rows read (no `ids` = all), `204` |
@@ -624,7 +627,7 @@ One answer per question; a follow-up is a new question.
 | Artist | a submitted work approved and published, or sent back | `/studio/artworks/{id}` |
 | Artist | her work sold (paid order). No buyer details | `/studio/orders` |
 | Buyer | order paid, fulfilled, cancelled (admin or unpaid expiry), refunded (full) | `/orders/{id}` |
-| Buyer | shipping quote ready, declined, closed (issue #102) | `/quotes` |
+| Buyer | shipping quote ready, declined, closed, or a request expired unanswered (issue #102) | `/quotes` |
 | User | her question was answered | `/questions` |
 
 ### 4.5 Checkout

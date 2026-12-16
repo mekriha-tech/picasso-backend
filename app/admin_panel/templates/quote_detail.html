@@ -31,6 +31,9 @@
     </form>
   {% elif q.artwork_price is not none %}
     <h2>Quoted</h2>
+    {% if a.price is not none and a.price != q.artwork_price %}
+      <p class="error"><strong>The artwork's price changed since this quote.</strong> It is now INR {{ money(a.price) }}; the buyer still pays the quoted price, INR {{ money(q.artwork_price) }}, until the quote lapses. Withdraw the quote below if that is not what you want.</p>
+    {% endif %}
     <p>Artwork INR {{ money(q.artwork_price) }} + shipping INR {{ money(q.shipping_amount) }} = <strong>INR {{ money(q.artwork_price + q.shipping_amount) }}</strong></p>
     <p>Sent {{ q.quoted_at.strftime("%Y-%m-%d %H:%M") }} UTC, valid until {{ q.expires_at.strftime("%Y-%m-%d %H:%M") }} UTC.</p>
     {% if q.owner_note %}<p style="white-space: pre-wrap"><strong>Note:</strong> {{ q.owner_note }}</p>{% endif %}

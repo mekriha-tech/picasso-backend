@@ -9,7 +9,8 @@ deactivating an account) are caught by `sweep`, which runs on a schedule and bef
 read. Nothing relies on the sweep for money: paying a quote rechecks under the lock.
 """
 import uuid
-from datetime import datetime, timezone
+import logging
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,10 +21,15 @@ from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.models.order import Order, OrderStatus
 from app.models.shipping_quote import (
     OPEN_QUOTE_STATUSES, STATUS_CLOSED, STATUS_DECLINED, STATUS_EXPIRED, STATUS_PAID,
-    STATUS_QUOTED, ShippingQuote,
+    STATUS_QUOTED, STATUS_REQUESTED, ShippingQuote,
 )
 from app.models.user import User
 from app.services import notifications as notifications_service
+
+log = logging.getLogger("app.quotes")
+
+# An unanswered request lapses; a quote the owner sent lasts until its own `expires_at`.
+REQUEST_VALIDITY = timedelta(days=14)
 
 # `reserved` is someone's unpaid 30-minute hold, which may lapse; it does not close quotes.
 OFFERABLE_STATUSES = (ArtworkStatus.published, ArtworkStatus.reserved)
@@ -93,6 +99,9 @@ async def refresh_artwork_quotes(
             and quote.id not in paying
         ):
             quote.status = STATUS_EXPIRED
+        elif quote.status == STATUS_REQUESTED and _utc(quote.created_at) + REQUEST_VALIDITY <= now:
+            quote.status = STATUS_EXPIRED
+            await notifications_service.quote_expired(db, quote, artwork)
     await db.flush()  # autoflush is off; later queries must see the new states
 
 
@@ -141,6 +150,10 @@ async def sweep(
             or_(
                 not_(offerable), buyer.is_active.is_(False),
                 and_(ShippingQuote.status == STATUS_QUOTED, ShippingQuote.expires_at <= now),
+                and_(
+                    ShippingQuote.status == STATUS_REQUESTED,
+                    ShippingQuote.created_at <= now - REQUEST_VALIDITY,
+                ),
             ),
         )
     )
@@ -149,11 +162,19 @@ async def sweep(
     ids = (await db.execute(query)).scalars().all()
     await db.commit()  # end the read's transaction; each artwork takes its own lock
     for artwork_id in ids:
-        artwork = (
-            await db.execute(
-                select(Artwork).where(Artwork.id == artwork_id).with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalars().one()
-        await refresh_artwork_quotes(db, artwork, now)
-        await db.commit()
+        # One artwork failing (a lock timeout, a bad row) must not stop the rest.
+        try:
+            artwork = (
+                await db.execute(
+                    select(Artwork).where(Artwork.id == artwork_id).with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars().one()
+            await refresh_artwork_quotes(db, artwork, now)
+            await db.commit()
+        except Exception:  # noqa: BLE001
+            log.exception("quote sweep failed for artwork %s; continuing", artwork_id)
+            try:
+                await db.rollback()
+            except Exception:  # noqa: BLE001
+                pass

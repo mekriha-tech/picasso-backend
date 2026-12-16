@@ -208,6 +208,15 @@ async def quote_closed(db: AsyncSession, quote: ShippingQuote, artwork: Artwork)
     )
 
 
+async def quote_expired(db: AsyncSession, quote: ShippingQuote, artwork: Artwork) -> None:
+    """An unanswered request lapsed (a sent quote that lapses sends nothing)."""
+    await _quote_buyer(
+        db, quote, "shipping_quote_expired", "Your shipping quote request expired",
+        f"We could not quote shipping for \u201c{artwork.title}\u201d in time. "
+        "You can request a new quote.",
+    )
+
+
 # ---- admin messages (issue #100) ----
 
 async def admin_message(

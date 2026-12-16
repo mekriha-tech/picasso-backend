@@ -23,7 +23,7 @@ from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.models.order import Order, OrderStatus
 from app.models.shipping_quote import (
-    OPEN_QUOTE_STATUSES, QUOTE_STATUSES, STATUS_CLOSED, STATUS_DECLINED, STATUS_EXPIRED,
+    OPEN_QUOTE_STATUSES, QUOTE_STATUSES, STATUS_CANCELLED, STATUS_CLOSED, STATUS_DECLINED, STATUS_EXPIRED,
     STATUS_PAID, STATUS_QUOTED, STATUS_REQUESTED, ShippingQuote,
 )
 from app.models.user import User
@@ -54,6 +54,12 @@ DECLINED = "This quote request was declined"
 CLOSED = "This quote was closed because the artwork is no longer available"
 EXPIRED = "This quote has expired. Please request a new one."
 PAID = "This quote has already been paid"
+CANCELLED = "This quote was cancelled"
+CANNOT_CANCEL = "This quote can no longer be cancelled"
+CANCEL_BEING_PAID = (
+    "You have an order for this quote awaiting payment. Complete it or wait for it to expire "
+    "before cancelling."
+)
 BUSY = "Another buyer is paying for this artwork right now. Please try again later."
 ACCEPT_DUTIES = "Please accept that import duties and local taxes are yours to pay."
 PENDING_OTHER = (
@@ -62,7 +68,7 @@ PENDING_OTHER = (
 )
 _NOT_PAYABLE = {
     STATUS_REQUESTED: NOT_READY, STATUS_DECLINED: DECLINED, STATUS_CLOSED: CLOSED,
-    STATUS_EXPIRED: EXPIRED, STATUS_PAID: PAID,
+    STATUS_EXPIRED: EXPIRED, STATUS_PAID: PAID, STATUS_CANCELLED: CANCELLED,
 }
 # Admin panel copy.
 ADMIN_NOT_FOUND = "Quote not found."
@@ -85,7 +91,7 @@ ACTION_DECLINED = "shipping_quote_declined"
 
 ADMIN_FILTERS = (
     STATUS_REQUESTED, STATUS_QUOTED, STATUS_PAID, STATUS_DECLINED, STATUS_EXPIRED,
-    STATUS_CLOSED, "all",
+    STATUS_CLOSED, STATUS_CANCELLED, "all",
 )
 
 
@@ -286,6 +292,43 @@ async def request_quote(
         await db.rollback()
         raise QuoteError(409, ALREADY_OPEN)
     return (await _views(db, [quote]))[0], True
+
+
+# ---- the buyer cancels ----
+
+async def cancel_quote(db: AsyncSession, *, user_id: uuid.UUID, quote_id: uuid.UUID) -> dict:
+    """requested or quoted -> cancelled, by the buyer; frees the open-request slot. Refused while
+    an order for the quote awaits payment (that order is left alone). Cancelling again returns the
+    cancelled quote. Same lock order as everywhere: buyer, artwork, order, quote. Commits."""
+    artwork_id = (
+        await db.execute(
+            select(ShippingQuote.artwork_id).where(
+                ShippingQuote.id == quote_id, ShippingQuote.buyer_id == user_id
+            )
+        )
+    ).scalar_one_or_none()
+    if artwork_id is None:
+        await _refuse(db, 404, QUOTE_NOT_FOUND)
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+    artwork = await _lock_artwork(db, artwork_id)
+    await orders_service.cancel_stale_orders(db, artwork, _now())
+    await quote_state.refresh_artwork_quotes(db, artwork)
+    quote = await _lock_quote(db, quote_id)
+    if quote.status == STATUS_CANCELLED:
+        await db.commit()
+        return (await _views(db, [quote]))[0]
+    if quote.status not in OPEN_QUOTE_STATUSES:
+        await _refuse(db, 409, CANNOT_CANCEL)
+    pending = await db.execute(
+        select(Order.id).where(
+            Order.quote_id == quote.id, Order.status == OrderStatus.pending_payment
+        ).limit(1)
+    )
+    if pending.first() is not None:
+        await _refuse(db, 409, CANCEL_BEING_PAID)
+    quote.status = STATUS_CANCELLED
+    await db.commit()
+    return (await _views(db, [quote]))[0]
 
 
 # ---- the buyer pays ----

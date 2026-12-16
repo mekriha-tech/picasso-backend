@@ -19,7 +19,8 @@ router = APIRouter()
 
 FILTER_LABELS = {
     "requested": "Waiting for a quote", "quoted": "Quoted", "paid": "Paid",
-    "declined": "Declined", "expired": "Expired", "closed": "Closed", "all": "All",
+    "declined": "Declined", "expired": "Expired", "closed": "Closed", "cancelled": "Cancelled by buyer",
+    "all": "All",
 }
 
 

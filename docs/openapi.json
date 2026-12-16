@@ -3310,7 +3310,8 @@
               "declined",
               "expired",
               "closed",
-              "paid"
+              "paid",
+              "cancelled"
             ],
             "title": "Status",
             "type": "string"
@@ -6892,6 +6893,60 @@
           }
         ],
         "summary": "Request Shipping Quote",
+        "tags": [
+          "Shipping quotes"
+        ]
+      }
+    },
+    "/api/v1/me/shipping-quotes/{quote_id}/cancel": {
+      "post": {
+        "operationId": "cancel_shipping_quote_api_v1_me_shipping_quotes__quote_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingQuoteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "409": {
+            "description": "Already finished, or its order is awaiting payment"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Shipping Quote",
         "tags": [
           "Shipping quotes"
         ]

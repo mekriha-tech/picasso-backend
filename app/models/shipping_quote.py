@@ -4,6 +4,8 @@
         |                         |
         +--> declined <-----------+--> expired   (7 days after quoting)
         +--> closed   <-----------+--> closed    (artwork sold or withdrawn)
+        +--> cancelled <----------+              (the buyer, while no order awaits payment)
+A request nobody answers expires after 14 days.
 
 `requested` and `quoted` are the open states. The amounts are written once, when the owner
 quotes, and never change. A quote does not reserve the artwork: the order made from it does.
@@ -25,8 +27,10 @@ STATUS_DECLINED = "declined"
 STATUS_EXPIRED = "expired"
 STATUS_CLOSED = "closed"
 STATUS_PAID = "paid"
+STATUS_CANCELLED = "cancelled"  # by the buyer
 QUOTE_STATUSES = (
     STATUS_REQUESTED, STATUS_QUOTED, STATUS_DECLINED, STATUS_EXPIRED, STATUS_CLOSED, STATUS_PAID,
+    STATUS_CANCELLED,
 )
 OPEN_QUOTE_STATUSES = (STATUS_REQUESTED, STATUS_QUOTED)
 _OPEN_SQL = text("status IN ('requested','quoted')")
@@ -76,7 +80,7 @@ class ShippingQuote(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('requested','quoted','declined','expired','closed','paid')",
+            "status IN ('requested','quoted','declined','expired','closed','paid','cancelled')",
             name="shipping_quote_status",
         ),
         CheckConstraint("length(country) = 2 AND country <> 'IN'", name="shipping_quote_overseas"),

@@ -250,3 +250,52 @@ def test_database_refuses_inconsistent_rows():
                 await s.commit()
 
     run(go)
+
+
+def test_cancel_races_order_creation_with_one_consistent_outcome():
+    async def go(engine, maker):
+        results = []
+        for _ in range(4):
+            art, _, (buyer,) = await seed(maker)
+            quote = await make_quote(maker, art, buyer)
+            provider = fresh_provider()
+
+            async def cancel():
+                async with maker() as s:
+                    try:
+                        await sq.cancel_quote(s, user_id=buyer, quote_id=quote)
+                        return "cancelled"
+                    except sq.QuoteError as exc:
+                        return exc.status_code
+
+            res = await asyncio.gather(cancel(), pay_quote(maker, provider, buyer, quote))
+            async with maker() as s:
+                status = (await s.execute(select(ShippingQuote.status).where(ShippingQuote.id == quote))).scalar()
+                orders = (await s.execute(select(Order).where(Order.artwork_id == art))).scalars().all()
+                art_status = (await s.execute(select(Artwork.status).where(Artwork.id == art))).scalar()
+            results.append((res, status, len(orders), art_status))
+        return results
+
+    for res, status, orders, art_status in run(go):
+        if res[0] == "cancelled":  # cancel won: no order, nothing reserved
+            assert status == "cancelled" and orders == 0 and art_status == ArtworkStatus.published
+            assert res[1][0] == 409
+        else:  # order won: cancel refused, quote untouched
+            assert res[0] == 409 and res[1][0] == "ok"
+            assert status == "quoted" and orders == 1 and art_status == ArtworkStatus.reserved
+
+
+def test_new_status_is_allowed_and_junk_is_not():
+    async def go(engine, maker):
+        art, _, (b,) = await seed(maker)
+        async with maker() as s:
+            s.add(ShippingQuote(buyer_id=b, artwork_id=art, status="cancelled", shipping_name="J",
+                                shipping_phone="+447700900123", shipping_address=ADDRESS, country="GB"))
+            await s.commit()
+        async with maker() as s:
+            s.add(ShippingQuote(buyer_id=b, artwork_id=art, status="bogus", shipping_name="J",
+                                shipping_phone="+447700900123", shipping_address=ADDRESS, country="GB"))
+            with pytest.raises(IntegrityError):
+                await s.commit()
+
+    run(go)

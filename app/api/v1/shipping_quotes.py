@@ -71,6 +71,24 @@ async def list_my_shipping_quotes(
 
 
 @router.post(
+    "/{quote_id}/cancel", response_model=ShippingQuoteOut,
+    responses={
+        404: {"description": "Quote not found"},
+        409: {"description": "Already finished, or its order is awaiting payment"},
+    },
+)
+async def cancel_shipping_quote(
+    quote_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await quotes_service.cancel_quote(db, user_id=user.id, quote_id=quote_id)
+    except quotes_service.QuoteError as exc:
+        raise _http(exc)
+
+
+@router.post(
     "/{quote_id}/order", response_model=PurchaseOut, status_code=status.HTTP_201_CREATED,
     responses={
         200: {"description": "Existing pending order returned"},

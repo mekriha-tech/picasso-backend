@@ -640,3 +640,139 @@ def test_quoting_a_withdrawn_work_is_refused(q):
     q.set_artwork(aid, status=ArtworkStatus.unlisted)
     r = q.send(qid)
     assert "error=" in r.headers["location"] and q.quote(qid).status == "closed"
+
+
+# ---------------------------------------------------------------- buyer cancel, request expiry, sweep, warning
+
+def cancel(q, uid, qid):
+    return q.c.post(f"{QUOTES}/{qid}/cancel", headers=q.env.headers(uid))
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_buyer_cancels_an_open_quote_and_frees_the_slot(q, sent):
+    uid, aid, qid = q.quoted() if sent else q.requested()
+    r = cancel(q, uid, qid)
+    assert r.status_code == 200 and r.json()["id"] == str(qid) and r.json()["status"] == "cancelled"
+    assert q.quote(qid).status == "cancelled"
+    assert q.request(uid, aid).status_code == 201  # may ask again, even with a new address
+    again = cancel(q, uid, qid)  # idempotent
+    assert again.status_code == 200 and again.json()["status"] == "cancelled"
+    r = q.order(uid, qid)
+    assert (r.status_code, r.json()["detail"]) == (409, "This quote was cancelled")
+    assert "error=" in q.send(qid).headers["location"]
+    assert "error=" in q.decline(qid).headers["location"]
+
+
+def test_cancel_is_the_buyers_own_and_needs_a_login(q):
+    uid, _, qid = q.quoted()
+    other = q.env.user()
+    r = cancel(q, other, qid)
+    assert (r.status_code, r.json()["detail"]) == (404, "Quote not found")
+    assert cancel(q, uid, uuid.uuid4()).status_code == 404
+    assert q.c.post(f"{QUOTES}/{qid}/cancel").status_code == 401
+    assert q.quote(qid).status == "quoted"
+
+
+def test_cancel_is_refused_while_an_order_awaits_payment_and_after_payment(q):
+    uid, aid, qid, oid, rzp = q.ordered()
+    r = cancel(q, uid, qid)
+    assert r.status_code == 409 and r.json()["detail"].startswith("You have an order for this quote awaiting payment")
+    assert q.quote(qid).status == "quoted" and q.env.order(oid).status == OrderStatus.pending_payment
+    pay = q.env.capture_at_provider(rzp, TOTAL_PAISE)
+    assert q.env.pay(oid, uid, rzp, pay).status_code == 200
+    r = cancel(q, uid, qid)
+    assert (r.status_code, r.json()["detail"]) == (409, "This quote can no longer be cancelled")
+    assert q.quote(qid).status == "paid" and q.env.order(oid).status == OrderStatus.paid
+
+
+def test_cancel_after_the_reservation_lapsed_is_allowed(q):
+    uid, aid, qid, oid, _ = q.ordered()
+    q.env.expire(oid)
+    assert cancel(q, uid, qid).status_code == 200
+    assert q.env.order(oid).status == OrderStatus.cancelled
+
+
+@pytest.mark.parametrize("how", ["declined", "expired", "closed"])
+def test_cancel_of_a_finished_quote_is_a_clear_409(q, how):
+    uid, aid, qid = q.quoted()
+    if how == "declined":
+        q.decline(qid)
+    elif how == "expired":
+        q.set_quote(qid, expires_at=PAST)
+    else:
+        q.set_artwork(aid, status=ArtworkStatus.unlisted)
+    r = cancel(q, uid, qid)
+    assert (r.status_code, r.json()["detail"]) == (409, "This quote can no longer be cancelled")
+    assert q.quote(qid).status == how
+
+
+def test_unanswered_requests_expire_after_14_days_and_notify(q):
+    uid, aid, qid = q.requested()
+    q.set_quote(qid, created_at=datetime.now(timezone.utc) - timedelta(days=13, hours=23))
+    q.sweep()
+    assert q.quote(qid).status == "requested"
+    q.set_quote(qid, created_at=datetime.now(timezone.utc) - timedelta(days=14, minutes=1))
+    q.sweep()
+    q.sweep()
+    assert q.quote(qid).status == "expired"
+    [note] = q.notes(uid)
+    assert (note.kind, note.link_url) == ("shipping_quote_expired", "/quotes")
+    assert q.mine(uid)[0]["status"] == "expired"
+    assert q.request(uid, aid).status_code == 201
+    assert "error=" in q.send(qid).headers["location"]
+
+
+def test_quoted_expiry_still_sends_no_notification(q):
+    uid, _, qid = q.quoted()
+    q.set_quote(qid, expires_at=PAST)
+    q.sweep()
+    assert q.quote(qid).status == "expired"
+    assert [n.kind for n in q.notes(uid)] == ["shipping_quote_ready"]
+
+
+def test_one_failing_artwork_does_not_stop_the_sweep(q, monkeypatch):
+    u1, a1, q1 = q.requested()
+    u2, a2, q2 = q.requested()
+    q.set_artwork(a1, status=ArtworkStatus.unlisted)
+    q.set_artwork(a2, status=ArtworkStatus.unlisted)
+    real = quote_state.refresh_artwork_quotes
+
+    async def flaky(db, artwork, now=None):
+        if artwork.id == a1:
+            raise RuntimeError("boom")
+        return await real(db, artwork, now)
+
+    monkeypatch.setattr(quote_state, "refresh_artwork_quotes", flaky)
+    import logging
+
+    seen = []
+
+    class Grab(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage())
+
+    logger = logging.getLogger("app.quotes")  # own handler: other tests may alter propagation
+    handler, was_disabled = Grab(), logger.disabled
+    logger.disabled = False
+    logger.addHandler(handler)
+    try:
+        q.sweep()
+    finally:
+        logger.removeHandler(handler)
+        logger.disabled = was_disabled
+    assert q.quote(q2).status == "closed" and q.quote(q1).status == "requested"
+    assert any(str(a1) in m for m in seen)
+
+
+def test_admin_detail_warns_when_the_price_moved_since_quoting(q):
+    uid, aid, qid = q.quoted()
+    assert "price changed" not in q.c.get(f"/admin/quotes/{qid}").text
+    q.set_artwork(aid, price=Decimal("20000.00"))
+    page = q.c.get(f"/admin/quotes/{qid}").text
+    assert "price changed" in page and "20000.00" in page and PRICE in page and "quoted price" in page
+
+
+def test_kosovo_is_accepted(q):
+    uid, aid = q.env.user(), q.env.work()
+    r = q.request(uid, aid, address={**OVERSEAS, "country": "xk"})
+    assert r.status_code == 201 and r.json()["address"]["country"] == "XK"

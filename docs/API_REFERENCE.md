@@ -1036,7 +1036,7 @@ from the JSON API above:
     phone (profile, else latest artist application) and the artwork, with a reply box and "Close
     without reply". A question can be answered or closed once. POSTs need the CSRF token.
   - **Shipping quotes** (issue #102; nav badge = requests waiting for a price): `GET /admin/quotes`
-    (`?status=requested|quoted|paid|declined|expired|closed|all`, default `requested`, `?page=`),
+    (`?status=requested|quoted|paid|declined|expired|closed|cancelled|all`, default `requested`, `?page=`),
     `GET /admin/quotes/{id}` (artwork, size, destination, buyer name/email/phone, form),
     `POST /admin/quotes/{id}/preview` (shows artwork + shipping = total, changes nothing),
     `POST /admin/quotes/{id}/send` (`shipping`, `note`, `seen_price`; fixes the artwork's current
@@ -1044,7 +1044,8 @@ from the JSON API above:
     page was opened), `POST /admin/quotes/{id}/decline` (`reason`, required; also withdraws a sent
     quote unless its order is awaiting payment). CSRF required (`403` without); sending and
     declining write `admin_audit_log` (`shipping_quote_sent` / `shipping_quote_declined`, target =
-    the buyer, with the artwork id). Not part of the JSON API.
+    the buyer, with the artwork id). A sent quote's page warns when the artwork's price has changed
+    since (the buyer still pays the quoted price). Not part of the JSON API.
   - **Orders** (issue #73; linked from every page, the nav shows a badge with the number of orders
     needing attention: paid and not yet shipped, plus those needing a refund):
     - `GET /admin/orders` (`?status=all|pending_payment|paid|fulfilled|cancelled|refunded|needs_refund`,
@@ -1549,6 +1550,7 @@ time a row was read.
 | `question_answered` | the user who asked | admin replies | `Your question was answered` / `Open your questions to read the reply.` | `/questions` |
 | `shipping_quote_ready` | buyer | owner sends a quote (issue #102) | `Your shipping quote is ready` / `Shipping for “{title}” has been quoted. See the total and pay by {date}.` | `/quotes` |
 | `shipping_quote_declined` | buyer | owner declines or withdraws | `Your shipping quote request was declined` / `“{title}”: {reason}` | `/quotes` |
+| `shipping_quote_expired` | buyer | a request went 14 days unanswered | `Your shipping quote request expired` / `We could not quote shipping for “{title}” in time. You can request a new quote.` | `/quotes` |
 | `shipping_quote_closed` | buyer | artwork sold or withdrawn | `Your shipping quote was closed` / `“{title}” is no longer available, so your quote was closed.` | `/quotes` |
 | `order_refunded` | buyer | full `refund.processed` | `Your payment was refunded` / `The payment for order {number} (“{title}”) has been refunded.` | `/orders/{id}` |
 | `admin_message` | the users the admin chose (issue #100) | admin sends from the panel | written by the admin: title up to 100 characters, body up to 500 | an internal path, or `null` |
@@ -1566,8 +1568,9 @@ notifications. Errors are `{"detail": "<message>"}`; every message below is user
 FastAPI's own `422` list shape.
 
 **Quote statuses:** `requested` (waiting for the owner), `quoted` (price fixed, payable until
-`expires_at`, 7 days), `declined` (owner's `decline_reason`), `expired`, `closed` (the artwork was
-sold or withdrawn, or an account was deactivated), `paid`. `requested` and `quoted` are the open
+`expires_at`, 7 days), `declined` (owner's `decline_reason`), `expired` (a quote not paid within its 7
+days, or a request the owner did not answer within 14 days), `closed` (the artwork was sold or
+withdrawn, or an account was deactivated), `cancelled` (by the buyer), `paid`. `requested` and `quoted` are the open
 states. A quote does NOT reserve the artwork; the order made from it does (same 30-minute window).
 
 #### `POST /api/v1/me/shipping-quotes`
@@ -1608,13 +1611,30 @@ for another.`
 `artwork_price`, `shipping_amount`, `total`, `note`, `quoted_at`, `expires_at` are `null` until
 quoted. Amounts are rupee strings with two decimals, fixed when the owner quoted (a later change of
 the artwork's price does not touch them). `order_id` is the quote's order while it is awaiting
-payment or has been paid (never a cancelled one). Statuses beyond the five you listed: `closed`.
+payment or has been paid (never a cancelled one). Statuses beyond the five you listed: `closed`
+and `cancelled`.
 
 #### `GET /api/v1/me/shipping-quotes?limit=&cursor=`
 
 `{"items": [Quote...], "next_cursor": null}`, newest first (`limit` default 24, max 100;
 `400 {"detail": "Invalid cursor"}`). The caller's own quotes only. Reading releases the caller's
 stale quotes (expired, or closed because the work was withdrawn).
+
+#### `POST /api/v1/me/shipping-quotes/{id}/cancel`
+
+No body. The buyer withdraws their own `requested` or `quoted` quote, which frees the open-request
+slot (the one-open-quote-per-artwork and 5-open limits) so they can ask again, with a new address
+if they like. `200` with the Quote (`status: "cancelled"`). Calling it again on a cancelled quote
+returns `200` with the same quote. It never touches an order. Errors: `401`; `404` `Quote not
+found` (also another user's quote); `409` `You have an order for this quote awaiting payment.
+Complete it or wait for it to expire before cancelling.`; `409` `This quote can no longer be
+cancelled` (declined, expired, closed or paid). After cancelling, `POST .../order` answers `409`
+`This quote was cancelled`.
+
+**Expiry.** A `requested` quote the owner has not answered within 14 days becomes `expired` and
+the buyer gets a `shipping_quote_expired` notification (`Your shipping quote request expired`,
+link `/quotes`). A `quoted` quote expires 7 days after sending, with no notification, and not
+while its order awaits payment. Both are applied on read and every 5 minutes.
 
 #### `POST /api/v1/me/shipping-quotes/{id}/order`
 
@@ -1651,7 +1671,8 @@ it to expire.` while the buyer has such an order. `GET /studio/orders` shows art
 (`amount` without shipping) and, as before, nothing about the buyer. The artwork's `sold_price` is the
 artwork price, not the total.
 
-Notifications (`link_url` `/quotes`): `shipping_quote_ready` (`Your shipping quote is ready`),
+Notifications (`link_url` `/quotes`): `shipping_quote_expired` (`Your shipping quote request
+expired`), `shipping_quote_ready` (`Your shipping quote is ready`),
 `shipping_quote_declined` (`Your shipping quote request was declined`, body has the reason),
 `shipping_quote_closed` (`Your shipping quote was closed`). Expiry sends none.
 
