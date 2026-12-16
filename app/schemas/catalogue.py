@@ -1,11 +1,13 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 from pydantic import BaseModel
 
 
 class ArtistEmbed(BaseModel):
     slug: str
     display_name: str
+    tier: Literal["master", "emerging"]
 
 
 class ArtworkImageOut(BaseModel):
@@ -63,6 +65,7 @@ class FeaturedArtworksOut(BaseModel):
 class ArtistCardOut(BaseModel):
     slug: str
     display_name: str
+    tier: Literal["master", "emerging"]
     primary_medium: str
     cover_image_url: str | None
     avatar_url: str | None

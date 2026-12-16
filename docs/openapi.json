@@ -622,11 +622,20 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "master",
+              "emerging"
+            ],
+            "title": "Tier",
+            "type": "string"
           }
         },
         "required": [
           "slug",
           "display_name",
+          "tier",
           "primary_medium",
           "cover_image_url",
           "avatar_url",
@@ -707,6 +716,14 @@
             "title": "Teaser",
             "type": "boolean"
           },
+          "tier": {
+            "enum": [
+              "master",
+              "emerging"
+            ],
+            "title": "Tier",
+            "type": "string"
+          },
           "website_url": {
             "anyOf": [
               {
@@ -740,6 +757,7 @@
         "required": [
           "slug",
           "display_name",
+          "tier",
           "primary_medium",
           "cover_image_url",
           "avatar_url",
@@ -763,11 +781,20 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "master",
+              "emerging"
+            ],
+            "title": "Tier",
+            "type": "string"
           }
         },
         "required": [
           "slug",
-          "display_name"
+          "display_name",
+          "tier"
         ],
         "title": "ArtistEmbed",
         "type": "object"
@@ -841,6 +868,14 @@
             ],
             "title": "Statement"
           },
+          "tier": {
+            "enum": [
+              "master",
+              "emerging"
+            ],
+            "title": "Tier",
+            "type": "string"
+          },
           "website_url": {
             "anyOf": [
               {
@@ -874,7 +909,8 @@
           "instagram",
           "location",
           "avatar_url",
-          "cover_image_url"
+          "cover_image_url",
+          "tier"
         ],
         "title": "ArtistProfileOut",
         "type": "object"
@@ -5024,6 +5060,26 @@
         "parameters": [
           {
             "in": "query",
+            "name": "tier",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "master",
+                    "emerging"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tier"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -5214,6 +5270,26 @@
                 }
               ],
               "title": "Max Price"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tier",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "master",
+                    "emerging"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tier"
             }
           },
           {

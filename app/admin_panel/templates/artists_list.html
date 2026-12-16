@@ -10,11 +10,12 @@
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <p><a href="/admin/artists/new">Add artist</a></p>
   <table>
-    <tr><th>Artist</th><th>Account</th><th>Artworks</th><th>Actions</th></tr>
+    <tr><th>Artist</th><th>Account</th><th>Tier</th><th>Artworks</th><th>Actions</th></tr>
     {% for a in artists %}
       <tr>
         <td>{% if a.user.avatar_url %}<img src="{{ a.user.avatar_url }}" alt="" width="40" height="40" style="object-fit:cover;vertical-align:middle"> {% endif %}{{ a.profile.display_name }}</td>
         <td><a href="/admin/users/{{ a.user.id }}">{{ a.user.email }}</a></td>
+        <td>{{ a.tier|capitalize }}{% if a.profile.tier_override %} (set by admin){% endif %}</td>
         <td>{{ a.artwork_count }}</td>
         <td>
           <a href="/admin/artists/{{ a.profile.id }}/edit">Edit profile</a> &middot;
@@ -24,7 +25,7 @@
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="4">No artists yet.</td></tr>
+      <tr><td colspan="5">No artists yet.</td></tr>
     {% endfor %}
   </table>
 {% endblock %}

@@ -31,6 +31,7 @@ from app.models.artwork import Artwork
 from app.models.refresh_token import RefreshToken
 from app.models.user import ArtistStatus, User
 from app.services import artist_avatar
+from app.services.artist_tier import effective_tier
 from app.services.slugs import generate_unique_slug
 from app.services.storage import ImageStorage, storage_delete
 
@@ -389,5 +390,9 @@ async def list_artists(db: AsyncSession) -> list[dict]:
         )
     ).all()
     return [
-        {"profile": p, "user": u, "artwork_count": n} for p, u, n in rows
+        {
+            "profile": p, "user": u, "artwork_count": n,
+            "tier": effective_tier(p.years_practising, p.tier_override),
+        }
+        for p, u, n in rows
     ]

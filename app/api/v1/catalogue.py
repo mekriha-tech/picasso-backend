@@ -27,6 +27,7 @@ from app.services.teaser import (
 router = APIRouter()
 
 SortOption = Literal["newest", "price_asc", "price_desc", "ending_soon"]
+TierOption = Literal["master", "emerging"]
 
 
 def _login_required() -> HTTPException:
@@ -44,6 +45,7 @@ async def list_artworks_route(
     artist_id: uuid.UUID | None = Query(default=None),
     min_price: str | None = Query(default=None),
     max_price: str | None = Query(default=None),
+    tier: TierOption | None = Query(default=None),
     q: str | None = Query(default=None),
     sort: SortOption = Query(default="newest"),
     limit: int = Query(default=24, ge=1, le=100),
@@ -86,6 +88,7 @@ async def list_artworks_route(
             artist_id=artist_id,
             min_price=min_price_dec,
             max_price=max_price_dec,
+            tier=tier,
             q=q,
             sort=sort,
             limit=limit,
@@ -145,6 +148,7 @@ async def get_artwork_route(
 
 @router.get("/artists", response_model=PaginatedArtistsOut, dependencies=[Depends(vary_on_authorization)])
 async def list_artists_route(
+    tier: TierOption | None = Query(default=None),
     limit: int = Query(default=24, ge=1, le=100),
     cursor: str | None = Query(default=None),
     user: User | None = Depends(get_optional_user),
@@ -156,7 +160,9 @@ async def list_artists_route(
             raise _login_required()
         limit = teaser_limit(limit)
     try:
-        items, next_cursor = await catalogue_service.list_artists(db, limit=limit, cursor=cursor)
+        items, next_cursor = await catalogue_service.list_artists(
+            db, tier=tier, limit=limit, cursor=cursor
+        )
     except InvalidCursorError:
         raise HTTPException(status_code=400, detail="Invalid cursor")
     return {

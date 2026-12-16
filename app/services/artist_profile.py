@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.artist_profile import ArtistProfile
 from app.models.user import User
+from app.services.artist_tier import effective_tier
 from app.services.artist_admin import MAX_YEARS, _has_web_host
 
 PRIMARY_MEDIUM_REQUIRED = "Tell us your primary medium."  # PRD 4.6, verbatim
@@ -46,6 +47,7 @@ def profile_view(user: User, profile: ArtistProfile) -> dict:
         "location": user.location,
         "avatar_url": user.avatar_url,
         "cover_image_url": profile.cover_image_url,
+        "tier": effective_tier(profile.years_practising, profile.tier_override),
     }
 
 
