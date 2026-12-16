@@ -13,3 +13,4 @@ from app.models.wishlist_item import WishlistItem
 from app.models.notification import Notification
 from app.models.question import Question
 from app.models.admin_message import AdminMessage
+from app.models.shipping_quote import ShippingQuote

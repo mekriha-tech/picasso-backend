@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.shipping_quote import QuoteAddressOut
 from app.services.phone import normalize_indian_mobile
 
 _PINCODE_RE = re.compile(r"^\d{6}$")
@@ -85,12 +86,17 @@ class OrderOut(BaseModel):
     order_number: str
     status: str
     source: str
-    amount: str  # rupees, two decimals
+    amount: str  # rupees, two decimals; the total charged
     currency: str
+    artwork_amount: str  # amount - shipping_amount
+    shipping_amount: str  # "0.00" for domestic orders
+    shipping_country: str  # ISO 3166-1 alpha-2
+    quote_id: uuid.UUID | None  # set on overseas orders made from a shipping quote
     artwork: OrderArtworkOut
     shipping_name: str | None
     shipping_phone: str | None
-    shipping_address: ShippingAddress | None
+    shipping_address: ShippingAddress | None  # domestic orders only
+    overseas_address: QuoteAddressOut | None  # overseas orders only
     payment_status: str | None
     payment_due_at: datetime | None
     paid_at: datetime | None

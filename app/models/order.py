@@ -81,6 +81,18 @@ class Order(Base):
     artist_payout: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, default=Decimal("0"), server_default="0"
     )
+    # Part of `amount` (the total charged). 0 for domestic orders.
+    shipping_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, default=Decimal("0"), server_default="0"
+    )
+    shipping_country: Mapped[str] = mapped_column(
+        Text, nullable=False, default="IN", server_default="IN"
+    )
+    # The overseas shipping quote this order pays (issue #102); NULL for domestic checkout.
+    quote_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("shipping_quotes.id", ondelete="RESTRICT", name="orders_quote_id_fkey"),
+    )
     shipping_name: Mapped[str | None] = mapped_column(Text)
     shipping_phone: Mapped[str | None] = mapped_column(Text)
     shipping_address: Mapped[dict | None] = mapped_column(JSON_DOCUMENT)
@@ -99,6 +111,9 @@ class Order(Base):
             "source <> 'auction' OR auction_id IS NOT NULL", name="auction_order_has_auction"
         ),
         CheckConstraint("amount > 0", name="order_amount_positive"),
+        CheckConstraint(
+            "shipping_amount >= 0 AND shipping_amount < amount", name="order_shipping_within_amount"
+        ),
         # Rule 19 safety net: at most one live order per artwork, whatever the row locks did.
         Index(
             "one_live_order_per_artwork", "artwork_id", unique=True,
