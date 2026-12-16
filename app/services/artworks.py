@@ -11,6 +11,7 @@ from app.models.artwork_image import ArtworkImage
 from app.models.order import Order, OrderStatus
 from app.models.user import User
 from app.services import notifications as notifications_service
+from app.services import quote_state
 
 
 class InvalidArtworkStatusError(Exception):
@@ -260,6 +261,7 @@ async def set_artwork_status(
     action = _sale_action(artwork, status, sold_price)
     was_in_review = artwork.status == ArtworkStatus.pending_review
     apply_status(artwork, status, sold_price=sold_price)
+    await quote_state.refresh_artwork_quotes(db, artwork)
     if actor is not None and action is not None:
         await add_audit(db, actor, artwork, action)
     # Deciding a submitted work by hand is the same decision as in the review queue.

@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.services import orders as orders_service
+from app.services import quote_state
 
 log = logging.getLogger("app.jobs")
 
@@ -41,7 +42,10 @@ async def run_expire_unpaid_orders(engine: AsyncEngine, session_factory: async_s
                 return None
         try:
             async with session_factory() as db:
-                return await orders_service.expire_unpaid_orders(db)
+                expired = await orders_service.expire_unpaid_orders(db)
+                # Expire old shipping quotes and close those whose artwork was withdrawn.
+                await quote_state.sweep(db)
+                return expired
         finally:
             await conn.rollback()
 

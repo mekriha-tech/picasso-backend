@@ -2314,6 +2314,10 @@
           "artwork": {
             "$ref": "#/components/schemas/OrderArtworkOut"
           },
+          "artwork_amount": {
+            "title": "Artwork Amount",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2343,6 +2347,16 @@
           "order_number": {
             "title": "Order Number",
             "type": "string"
+          },
+          "overseas_address": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuoteAddressOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "paid_at": {
             "anyOf": [
@@ -2379,6 +2393,18 @@
             ],
             "title": "Payment Status"
           },
+          "quote_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Id"
+          },
           "shipping_address": {
             "anyOf": [
               {
@@ -2388,6 +2414,14 @@
                 "type": "null"
               }
             ]
+          },
+          "shipping_amount": {
+            "title": "Shipping Amount",
+            "type": "string"
+          },
+          "shipping_country": {
+            "title": "Shipping Country",
+            "type": "string"
           },
           "shipping_name": {
             "anyOf": [
@@ -2427,10 +2461,15 @@
           "source",
           "amount",
           "currency",
+          "artwork_amount",
+          "shipping_amount",
+          "shipping_country",
+          "quote_id",
           "artwork",
           "shipping_name",
           "shipping_phone",
           "shipping_address",
+          "overseas_address",
           "payment_status",
           "payment_due_at",
           "paid_at",
@@ -2804,6 +2843,211 @@
         "title": "QuestionPage",
         "type": "object"
       },
+      "QuoteAddressIn": {
+        "properties": {
+          "city": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "City",
+            "type": "string"
+          },
+          "country": {
+            "title": "Country",
+            "type": "string"
+          },
+          "line1": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Line1",
+            "type": "string"
+          },
+          "line2": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line2"
+          },
+          "postal_code": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postal Code"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "line1",
+          "city",
+          "country"
+        ],
+        "title": "QuoteAddressIn",
+        "type": "object"
+      },
+      "QuoteAddressOut": {
+        "properties": {
+          "city": {
+            "title": "City",
+            "type": "string"
+          },
+          "country": {
+            "title": "Country",
+            "type": "string"
+          },
+          "line1": {
+            "title": "Line1",
+            "type": "string"
+          },
+          "line2": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line2"
+          },
+          "postal_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postal Code"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "line1",
+          "line2",
+          "city",
+          "state",
+          "postal_code",
+          "country"
+        ],
+        "title": "QuoteAddressOut",
+        "type": "object"
+      },
+      "QuoteArtistOut": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "title": "QuoteArtistOut",
+        "type": "object"
+      },
+      "QuoteArtworkOut": {
+        "properties": {
+          "artist": {
+            "$ref": "#/components/schemas/QuoteArtistOut"
+          },
+          "artist_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist Name"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "primary_image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Image Url"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "primary_image_url",
+          "artist_name",
+          "artist"
+        ],
+        "title": "QuoteArtworkOut",
+        "type": "object"
+      },
+      "QuoteOrderIn": {
+        "properties": {
+          "accept_duties": {
+            "default": false,
+            "title": "Accept Duties",
+            "type": "boolean"
+          }
+        },
+        "title": "QuoteOrderIn",
+        "type": "object"
+      },
       "RazorpayCheckoutOut": {
         "properties": {
           "amount": {
@@ -2917,6 +3161,220 @@
           "pincode"
         ],
         "title": "ShippingAddress",
+        "type": "object"
+      },
+      "ShippingQuoteIn": {
+        "properties": {
+          "address": {
+            "$ref": "#/components/schemas/QuoteAddressIn"
+          },
+          "artwork_id": {
+            "format": "uuid",
+            "title": "Artwork Id",
+            "type": "string"
+          },
+          "shipping_name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Shipping Name",
+            "type": "string"
+          },
+          "shipping_phone": {
+            "title": "Shipping Phone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artwork_id",
+          "shipping_name",
+          "shipping_phone",
+          "address"
+        ],
+        "title": "ShippingQuoteIn",
+        "type": "object"
+      },
+      "ShippingQuoteOut": {
+        "properties": {
+          "address": {
+            "$ref": "#/components/schemas/QuoteAddressOut"
+          },
+          "artwork": {
+            "$ref": "#/components/schemas/QuoteArtworkOut"
+          },
+          "artwork_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Price"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "decline_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decline Reason"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "quoted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quoted At"
+          },
+          "shipping_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shipping Amount"
+          },
+          "shipping_name": {
+            "title": "Shipping Name",
+            "type": "string"
+          },
+          "shipping_phone": {
+            "title": "Shipping Phone",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "requested",
+              "quoted",
+              "declined",
+              "expired",
+              "closed",
+              "paid",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "artwork",
+          "shipping_name",
+          "shipping_phone",
+          "address",
+          "currency",
+          "artwork_price",
+          "shipping_amount",
+          "total",
+          "note",
+          "decline_reason",
+          "quoted_at",
+          "expires_at",
+          "created_at",
+          "order_id"
+        ],
+        "title": "ShippingQuoteOut",
+        "type": "object"
+      },
+      "ShippingQuotePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShippingQuoteOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ShippingQuotePage",
         "type": "object"
       },
       "StudioArtworkCard": {
@@ -6312,6 +6770,264 @@
         "summary": "Ask Question Route",
         "tags": [
           "Questions"
+        ]
+      }
+    },
+    "/api/v1/me/shipping-quotes": {
+      "get": {
+        "operationId": "list_my_shipping_quotes_api_v1_me_shipping_quotes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingQuotePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid cursor"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List My Shipping Quotes",
+        "tags": [
+          "Shipping quotes"
+        ]
+      },
+      "post": {
+        "operationId": "request_shipping_quote_api_v1_me_shipping_quotes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShippingQuoteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The same open request already exists"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingQuoteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Own artwork"
+          },
+          "404": {
+            "description": "Artwork not found"
+          },
+          "409": {
+            "description": "Not available, not for sale, already open, or too many open"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Request Shipping Quote",
+        "tags": [
+          "Shipping quotes"
+        ]
+      }
+    },
+    "/api/v1/me/shipping-quotes/{quote_id}/cancel": {
+      "post": {
+        "operationId": "cancel_shipping_quote_api_v1_me_shipping_quotes__quote_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingQuoteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "409": {
+            "description": "Already finished, or its order is awaiting payment"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Shipping Quote",
+        "tags": [
+          "Shipping quotes"
+        ]
+      }
+    },
+    "/api/v1/me/shipping-quotes/{quote_id}/order": {
+      "post": {
+        "operationId": "order_shipping_quote_api_v1_me_shipping_quotes__quote_id__order_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteOrderIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Existing pending order returned"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Duties not accepted"
+          },
+          "403": {
+            "description": "Own artwork"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "409": {
+            "description": "The quote cannot be paid now"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "Payment provider refused"
+          },
+          "503": {
+            "description": "Payments unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Order Shipping Quote",
+        "tags": [
+          "Shipping quotes"
         ]
       }
     },

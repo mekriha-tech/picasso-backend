@@ -346,6 +346,57 @@ CREATE TABLE payment_events (
 - **Late payment:** a capture on an order already cancelled by expiry revives it (re-reserved, paid, sold) if the artwork is still `published` for sale, its artist is active and there is no live order. Otherwise the order stays `cancelled` and the captured payment is the "paid, needs refund" case: `orders.status = 'cancelled' AND payments.status = 'captured'`. The owner refunds in the Razorpay dashboard; `refund.processed` then sets the payment `refunded` and the order leaves the list.
 - **Capture:** the Razorpay account must have payment capture set to **automatic**. The backend never captures; an `authorized` payment is treated as not paid yet.
 
+**Overseas orders and shipping quotes (decided, issue #102).** Buyers outside India cannot use the
+domestic checkout. They request a quote per order (`shipping_quotes`), the owner prices the shipping
+in INR in the admin panel (or declines with a reason), and the buyer pays through the same checkout.
+`orders` gains `shipping_amount NUMERIC(12,2) NOT NULL DEFAULT 0`, `shipping_country TEXT NOT NULL
+DEFAULT 'IN'` and `quote_id` (FK, RESTRICT), with `CHECK (shipping_amount >= 0 AND shipping_amount <
+amount)`. **`orders.amount` is the total charged**; the artwork's `sold_price` is `amount -
+shipping_amount`.
+
+```sql
+CREATE TABLE shipping_quotes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  buyer_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  artwork_id UUID NOT NULL REFERENCES artworks(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'requested',   -- requested | quoted | declined | expired | closed | cancelled | paid
+  shipping_name TEXT NOT NULL, shipping_phone TEXT NOT NULL,   -- phone with country code
+  shipping_address JSONB NOT NULL,            -- {line1, line2, city, state, postal_code, country}
+  country TEXT NOT NULL,                      -- ISO alpha-2, CHECK <> 'IN'
+  artwork_price NUMERIC(12,2), shipping_amount NUMERIC(12,2),   -- fixed when quoted; > 0
+  owner_note TEXT, decline_reason TEXT,
+  quoted_at TIMESTAMPTZ, expires_at TIMESTAMPTZ, quoted_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  duties_accepted_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);  -- CHECK: quoted/paid rows have both amounts and expires_at
+CREATE UNIQUE INDEX one_open_quote_per_buyer_artwork ON shipping_quotes(buyer_id, artwork_id)
+  WHERE status IN ('requested','quoted');
+```
+
+- **State machine:** `requested` -> `quoted` (owner; fixes price + shipping, valid 7 days) -> `paid`
+  (its order is paid, including a late payment that revives the order). `requested`/`quoted` ->
+  `declined` (owner, with a reason; refused while the quote's order awaits payment), `cancelled`
+  (the buyer, `POST /me/shipping-quotes/{id}/cancel`; refused while the quote's order awaits
+  payment, idempotent, frees the open-quote slot), `expired` (7 days after quoting, not while its
+  order awaits payment; or an unanswered `requested` quote after 14 days, which notifies the
+  buyer), `closed` (the artwork is sold,
+  unlisted, removed, no longer a fixed-price sale, its artist or the buyer is deactivated; the buyer
+  is notified). A quote does not reserve the artwork. At most one open quote per buyer and artwork,
+  at most 5 open per buyer.
+- **Amounts:** the server computes everything. Artwork price (read from the artwork under its row
+  lock) and shipping (owner's form) are stored on the quote when it is sent; the order total is
+  their sum. `purchase`/`order` requests carry no price; the Razorpay order is created for the stored
+  total; `settle_captured_payment` checks the captured amount and currency against `orders.amount`
+  exactly in paise, so a payment of the artwork price alone is an `anomaly_amount_mismatch` (order
+  not paid, shown under "Paid, needs refund").
+- **Locks:** buyer row (NO KEY UPDATE, open-quote limit) -> artwork -> order -> quote. Quote changes
+  always hold the artwork lock. A sale (any order paid) closes the other open quotes in the same
+  transaction; other withdrawals are caught by `set_artwork_status`/`delete_artwork` immediately and
+  otherwise by the 5-minute job and by reads of quotes.
+- **Late payment on a declined quote** is `needs_refund`, not revived.
+- Duties and local taxes are the buyer's (ticked via `accept_duties` before paying; recorded in
+  `duties_accepted_at`). Currency is INR.
+
 ### 3.8 wishlists, exhibitions, testimonials, notifications
 
 ```sql
@@ -560,6 +611,7 @@ The prototype's countdown is client-side from `ends_at`; keep that, but treat th
 | --- | --- | --- |
 | GET | `/me/bids?tab=active\|won\|lost` | The account "Biddings" tab |
 | GET | `/me/orders` · `/me/orders/{id}` | Orders tab |
+| POST/GET | `/me/shipping-quotes` · POST `/me/shipping-quotes/{id}/cancel` · POST `/me/shipping-quotes/{id}/order` | Overseas shipping quotes (issue #102, see 3.7 and `docs/API_REFERENCE.md`): request (`201`, same request again `200`), own list, cancel (`200`), and pay a quoted one (`{accept_duties: true}`, returns the same `{order, razorpay}` as purchase) |
 | GET/POST/DELETE | `/me/wishlist` · `/me/wishlist/{artwork_id}` | Wishlist toggle. Built: POST idempotent `200 {artwork_id, in_wishlist}`, DELETE idempotent `204`, GET cursor-paginated newest-added first; 500 items per user (`409 Your wishlist is full`); only publicly visible works can be added (`404 Artwork not found`). `in_wishlist` on every card reflects the signed-in caller. |
 | GET/PATCH | `/me/profile` | Profile tab |
 | GET | `/me/notifications` · POST `/me/notifications/read` | In-app notifications (issue #88). GET cursor-paginated newest first, `{items: [{id, kind, title, body, link_url, read_at, created_at}], next_cursor, unread_count}`. POST `{ids?: [...]}` marks the caller's own rows read (no `ids` = all), `204` |
@@ -575,6 +627,7 @@ One answer per question; a follow-up is a new question.
 | Artist | a submitted work approved and published, or sent back | `/studio/artworks/{id}` |
 | Artist | her work sold (paid order). No buyer details | `/studio/orders` |
 | Buyer | order paid, fulfilled, cancelled (admin or unpaid expiry), refunded (full) | `/orders/{id}` |
+| Buyer | shipping quote ready, declined, closed, or a request expired unanswered (issue #102) | `/quotes` |
 | User | her question was answered | `/questions` |
 
 ### 4.5 Checkout
@@ -627,6 +680,7 @@ One answer per question; a follow-up is a new question.
 | POST | `/admin/applications/{id}/reject` | `{reason}` — emailed to the user |
 | GET/PATCH | `/admin/artworks` | Moderation |
 | HTML panel | `/admin/notifications*` | Send notification (issue #100): title (100), message (500), optional internal link; to everyone, artists (have an artist profile), collectors (no artist profile) or picked users; active accounts only. Preview with recipient count, then send once. History and audit row. Each active artist on `/admin/artists` has a shortcut that opens the form with them picked. Kind `admin_message`, through the notification service; in-app only (email/WhatsApp: #90). Not part of the JSON API |
+| HTML panel | `/admin/quotes*` | Shipping quotes (issue #102): requests with artwork, size, destination and buyer contact (nav badge = waiting), enter shipping in INR and an optional note (preview shows artwork + shipping = total, then send) or decline with a reason. Audit logged. Not part of the JSON API |
 | HTML panel | `/admin/questions*` | User questions (issue #89): list filtered by status, detail (name, email, phone if known, artwork), reply once (notifies the user) or close without a reply. Nav badge with the open count. Not part of the JSON API |
 | HTML panel | `/admin/reviews*` | Artwork review queue: approve with listing type and price, or send back with a note (rule 10a). Both are audit logged. Not part of the JSON API |
 | HTML panel | `/admin/orders*` | Orders list with status filter and a "paid, needs refund" view, detail, mark fulfilled, cancel a pending order (both audit logged), CSV export. A reserved work with a pending order cannot be status-changed by hand. Not part of the JSON API; see `docs/API_REFERENCE.md` |
@@ -641,7 +695,7 @@ One answer per question; a follow-up is a new question.
 | --- | --- | --- |
 | `open_scheduled_auctions` | every minute | `scheduled → live` at `starts_at` |
 | `close_due_auctions` | every minute | Rule 16: settle, create order, notify |
-| `expire_unpaid_orders` | every 5 min | Rule 19: release the artwork |
+| `expire_unpaid_orders` | every 5 min | Rule 19: release the artwork. Also expires old shipping quotes and closes those whose artwork was withdrawn (issue #102) |
 | `send_outbid_notifications` | on bid (queue) | Notify the previous highest bidder |
 | `auction_ending_soon` | every 15 min | 24h and 1h reminders to watchers |
 

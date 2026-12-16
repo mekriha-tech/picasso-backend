@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Confirm shipping quote{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a><a href="/admin/notifications">Send notification</a>{{ orders_link(request) }}{{ questions_link(request) }}{{ quotes_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <p><a href="/admin/quotes/{{ q.id }}">&larr; Back</a></p>
+  <h1>Send this quote?</h1>
+  <h2>Artwork</h2>
+  <p><a href="/admin/artworks/{{ a.id }}/edit">{{ a.title }}</a> by {{ r.artist_name }} (now {{ a.status.value }})</p>
+  <p><strong>Size:</strong> {% if a.width_cm and a.height_cm %}{{ a.width_cm }} x {{ a.height_cm }} cm (width x height){% else %}no measurements on file{% endif %}{% if a.dimensions %}; {{ a.dimensions }}{% endif %}</p>
+  <h2>Ship to</h2>
+  {% set s = q.shipping_address %}
+  <p>{{ q.shipping_name }}<br>{{ s.line1 }}<br>{% if s.line2 %}{{ s.line2 }}<br>{% endif %}{{ s.city }}{% if s.state %}, {{ s.state }}{% endif %} {{ s.postal_code or "" }}<br><strong>Country:</strong> {{ q.country }}</p>
+  <p><strong>Phone:</strong> {{ q.shipping_phone }}</p>
+  <p><strong>Account:</strong> {{ r.buyer_name }} (<a href="mailto:{{ r.buyer_email }}">{{ r.buyer_email }}</a>){% if r.buyer_phone %}, {{ r.buyer_phone }}{% endif %}</p>
+
+  <table>
+    <tr><th>Artwork</th><td>INR {{ money(a.price) }}</td></tr>
+    <tr><th>Shipping</th><td>INR {{ money(shipping) }}</td></tr>
+    <tr><th>Buyer pays</th><td><strong>INR {{ money(total) }}</strong></td></tr>
+  </table>
+  {% if note %}<p style="white-space: pre-wrap"><strong>Note:</strong> {{ note }}</p>{% endif %}
+  <p>The quote is valid for 7 days and cannot be changed after sending (you can withdraw it).</p>
+  <form method="post" action="/admin/quotes/{{ q.id }}/send">
+    {{ csrf_field(request) }}
+    <input type="hidden" name="shipping" value="{{ money(shipping) }}">
+    <input type="hidden" name="seen_price" value="{{ seen_price }}">
+    <textarea name="note" hidden>{{ note }}</textarea>
+    <button type="submit">Send quote</button>
+  </form>
+{% endblock %}

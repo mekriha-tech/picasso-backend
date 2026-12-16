@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
+from app.services import quote_state
 from app.services.artworks import (
     PUBLIC_ARTWORK_STATUSES,
     apply_status,
@@ -272,6 +273,7 @@ async def delete_artwork(db: AsyncSession, artwork: Artwork) -> None:
         )
     artwork.deleted_at = datetime.now(timezone.utc)
     apply_status(artwork, ArtworkStatus.removed)
+    await quote_state.refresh_artwork_quotes(db, artwork)
     await db.commit()
 
 

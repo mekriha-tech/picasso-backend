@@ -314,7 +314,7 @@ def test_csv_columns_content_and_headers(panel):
     rows = parse(r)
     assert rows[0] == ["Order number", "Date", "Artwork", "Artist", "Buyer name", "Buyer email",
                        "Phone", "Shipping address", "Amount", "Currency", "Status",
-                       "Razorpay payment id"]
+                       "Razorpay payment id", "Shipping amount", "Country"]
     row = dict(zip(rows[0], rows[1]))
     order = panel.env.order(oid)
     assert row["Order number"] == order.order_number and row["Artwork"] == "Niyantran"

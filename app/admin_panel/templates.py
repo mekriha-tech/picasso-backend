@@ -27,3 +27,13 @@ def questions_link(request) -> Markup:
 
 
 templates.env.globals["questions_link"] = questions_link
+
+
+def quotes_link(request) -> Markup:
+    """The nav's Shipping quotes link with the count of requests waiting for a price."""
+    count = getattr(request.state, "quotes_open", None)
+    badge = Markup(' <span class="badge">{}</span>').format(count) if count else Markup("")
+    return Markup('<a href="/admin/quotes">Shipping quotes{}</a>').format(badge)
+
+
+templates.env.globals["quotes_link"] = quotes_link
