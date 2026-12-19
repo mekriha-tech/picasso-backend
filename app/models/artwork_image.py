@@ -1,5 +1,6 @@
 import uuid
-from sqlalchemy import Text, SmallInteger, Integer, Boolean, ForeignKey, Index, text
+from datetime import datetime
+from sqlalchemy import DateTime, Text, SmallInteger, Integer, Boolean, ForeignKey, Index, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
@@ -32,6 +33,10 @@ class ArtworkImage(Base):
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     width_px: Mapped[int | None] = mapped_column(Integer)
     height_px: Mapped[int | None] = mapped_column(Integer)
+
+    # Set once the stored objects carry the watermark and copyright tag (new uploads, or the
+    # re-process script). NULL = still the old unmarked derivative. Guards against marking twice.
+    protected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         Index("one_primary_image_per_artwork", "artwork_id", unique=True, postgresql_where=text("is_primary")),

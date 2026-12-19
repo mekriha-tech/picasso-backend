@@ -176,6 +176,29 @@
             ],
             "title": "Instagram"
           },
+          "licence_accepted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Accepted At"
+          },
+          "licence_terms_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Terms Version"
+          },
           "location": {
             "anyOf": [
               {
@@ -449,6 +472,29 @@
               }
             ],
             "title": "Instagram"
+          },
+          "licence_accepted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Accepted At"
+          },
+          "licence_terms_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Terms Version"
           },
           "location": {
             "anyOf": [
@@ -2049,6 +2095,18 @@
           "image_ids"
         ],
         "title": "ImageOrderUpdate",
+        "type": "object"
+      },
+      "LicenceAcceptanceIn": {
+        "description": "Optional body of the two submit endpoints (application, artwork). Send `true` only when the\nartist ticked \"These works are my own and I give Canvico permission to display and promote\nthem.\" A JSON string or number is rejected.",
+        "properties": {
+          "licence_accepted": {
+            "default": false,
+            "title": "Licence Accepted",
+            "type": "boolean"
+          }
+        },
+        "title": "LicenceAcceptanceIn",
         "type": "object"
       },
       "ListingType": {
@@ -3986,6 +4044,39 @@
           },
           "by_status": {
             "$ref": "#/components/schemas/StudioStatusCounts"
+          },
+          "licence_accepted": {
+            "default": false,
+            "title": "Licence Accepted",
+            "type": "boolean"
+          },
+          "licence_accepted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Accepted At"
+          },
+          "licence_current_terms_version": {
+            "default": "",
+            "title": "Licence Current Terms Version",
+            "type": "string"
+          },
+          "licence_terms_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Terms Version"
           },
           "recent": {
             "items": {
@@ -6183,6 +6274,23 @@
     "/api/v1/me/artist-application/submit": {
       "post": {
         "operationId": "submit_my_application_api_v1_me_artist_application_submit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LicenceAcceptanceIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -6193,6 +6301,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -7941,7 +8059,7 @@
     },
     "/api/v1/studio/artworks/{artwork_id}/submit": {
       "post": {
-        "description": "Send a draft to the admin review queue.",
+        "description": "Send a draft to the admin review queue. Optional body `{\"licence_accepted\": true}`.",
         "operationId": "submit_my_artwork_api_v1_studio_artworks__artwork_id__submit_post",
         "parameters": [
           {
@@ -7955,6 +8073,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LicenceAcceptanceIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

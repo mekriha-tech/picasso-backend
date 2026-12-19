@@ -1,5 +1,6 @@
 import uuid
-from sqlalchemy import Text, SmallInteger, ForeignKey, CheckConstraint, UniqueConstraint, text
+from datetime import datetime
+from sqlalchemy import DateTime, Text, SmallInteger, ForeignKey, CheckConstraint, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
@@ -29,6 +30,9 @@ class ApplicationWork(Base):
     storage_provider: Mapped[str | None] = mapped_column(Text)
     storage_key: Mapped[str | None] = mapped_column(Text)
     preview_storage_key: Mapped[str | None] = mapped_column(Text)
+
+    # Set when the uploaded photo was watermarked (see artwork_images.protected_at).
+    protected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         CheckConstraint("slot_index BETWEEN 0 AND 2", name="application_works_slot_index_check"),

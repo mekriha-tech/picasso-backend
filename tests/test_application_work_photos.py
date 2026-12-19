@@ -508,3 +508,20 @@ def test_admin_detail_rejected_work_shows_note_not_broken_image(h, api, store):
     page = api.get(f"/admin/applications/{app_id}").text
     assert "<img" not in page.split("Submitted works", 1)[1].split("</div>", 1)[0]
     assert "Photo removed" in page
+
+
+def test_upload_without_a_name_on_the_application_is_422(h, api, store):
+    from sqlalchemy import update
+    from app.models.artist_application import ArtistApplication
+
+    u = drafter(h, api)
+
+    async def blank():
+        async with h.session() as s:
+            await s.execute(update(ArtistApplication).values(full_name=""))
+            await s.commit()
+
+    h.run(blank())
+    r = upload(api, u)
+    assert r.status_code == 422
+    assert store.objects == {}

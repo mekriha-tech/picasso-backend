@@ -61,6 +61,8 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 - **10e.** Admins keep full control, including publishing directly (bulk add, edit page, status change).
 - **10f.** An artist is public only while their account is active and at least one of their artworks is `published`, `reserved` or `sold` (owner decision, issue #86). Approving the application creates the profile but does not publish it; the first approved artwork publishes the work and the artist together, and unlisting or removing the last public work hides the artist again. Until then the artist is absent from the directory and `/artists/{slug}` is `404`. Derived from artworks on each request, not stored. The artist's own `/me` and Studio views are unaffected. The rule applies to every artist, however the profile was created.
 - **10h.** Artist tiers (owner decision, issue #104). Canvico stays a place for high-value work: veteran artists carry a Master badge and emerging artists have their own section with accessible prices; every artist and every work is still reviewed and approved by the owner. Effective tier = `artist_profiles.tier_override` (`master` / `emerging`, admin only, audit logged) if set, else `master` when `years_practising >= 15`, else `emerging` (unknown years = `emerging`). Computed in `app/services/artist_tier.py` on every read, never stored; artists cannot change it. Existing artists start on automatic (NULL override), so no data backfill. `tier` is on artist objects and on the artist block of artwork cards; `GET /artworks` and `GET /artists` take `tier=master|emerging`, `GET /artworks` also `max_price`. The guest teaser sample takes the newest 6 works of each tier (topped up to 12 with the newest overall).
+- **10i.** Artist licence (owner decision, issue #108). The artist confirms once: "These works are my own and I give Canvico permission to display and promote them." Stored as `licence_accepted_at` + `licence_terms_version` on the application (copied to the profile on approval), read-only in the admin artist edit page. Asked at application submit and artwork submit through the optional boolean `licence_accepted`; enforced (`422`, fixed copy) only when `LICENCE_ACCEPTANCE_REQUIRED` is on, so the frontend checkbox can ship first. A new `LICENCE_TERMS_VERSION` (app/services/licence.py) asks everyone again. Open choice: when to turn enforcement on (`needs-decision`; default off).
+- **10j.** Image protection (owner decision, issue #108). Nobody should get a print-quality, unmarked copy from the site; screenshots are not preventable, so every copy is marked and impractical. Public full derivative: long edge 1600px (`FULL_MAX_EDGE`), preview 800px, never upscaled. New artwork and application photos get a baked-in watermark ("(c) <Artist display name> . Canvico": faint diagonal repeat on the full image, small corner mark on the preview) and a minimal copyright tag (EXIF Copyright, XMP rights and web statement URL; no GPS, no camera data). `artwork_images.protected_at` marks images that carry it. Existing images are converted by `scripts/reprocess_images.py` (dry run by default, only after the private backup from `scripts/backup_images.py`; see `docs/STORAGE.md`). Avatars are not watermarked. VR flipbook galleries are vendor content and out of scope.
 - **10g.** Guests may open the first VR gallery only (owner decision, issue #96). "First" is the first published exhibition in the public list order (`sort_order`, then `created_at`, then id), so reordering rotates it. A logged-out visitor sees everything hung in that one (this replaces the 2026-11-22 teaser limit for it alone); every other gallery is `locked`: title, description and cover, but no tour URL and no artworks. Signed-in users see all. Non-public works and artists (rule 10f, deactivation) stay hidden in every gallery. Enforced on the server.
 
 **Auctions**
@@ -132,6 +134,8 @@ CREATE TABLE artist_profiles (
   website_url     TEXT,
   instagram       TEXT,
   cover_image_url TEXT,
+  licence_accepted_at   TIMESTAMPTZ,   -- rule 10i: licence statement confirmed (NULL until then)
+  licence_terms_version TEXT,
   tier_override   TEXT CHECK (tier_override IN ('master', 'emerging')),  -- NULL = automatic
   is_featured     BOOLEAN NOT NULL DEFAULT false,
   approved_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -160,6 +164,8 @@ CREATE TABLE artist_applications (
   reviewed_at     TIMESTAMPTZ,
   reviewed_by     UUID REFERENCES users(id),
   rejection_reason TEXT,
+  licence_accepted_at   TIMESTAMPTZ,   -- copied to artist_profiles on approval (rule 10i)
+  licence_terms_version TEXT,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -181,6 +187,7 @@ CREATE TABLE application_works (
   storage_provider    TEXT,
   storage_key         TEXT,
   preview_storage_key TEXT,
+  protected_at        TIMESTAMPTZ, -- watermarked (see artwork_images.protected_at)
   UNIQUE (application_id, slot_index)
 );
 ```
@@ -232,7 +239,8 @@ CREATE TABLE artwork_images (
   sort_order      SMALLINT NOT NULL DEFAULT 0,
   is_primary      BOOLEAN NOT NULL DEFAULT false,
   width_px        INTEGER,
-  height_px       INTEGER
+  height_px       INTEGER,
+  protected_at    TIMESTAMPTZ      -- watermark + copyright tag baked in; NULL = legacy image
 );
 CREATE UNIQUE INDEX one_primary_image_per_artwork
   ON artwork_images(artwork_id) WHERE is_primary;
@@ -669,7 +677,7 @@ One answer per question; a follow-up is a new question.
 | POST | `/studio/artworks/{id}/submit` · `/withdraw` | Into and out of the review queue (rule 10a) |
 | POST | `/studio/artworks/{id}/publish` · `/unlist` | `publish` only republishes an approved, unlisted work; `unlist` from `published` |
 | DELETE | `/studio/artworks/{id}` | Soft delete; blocked (409) once approved (which includes reserved and sold), and once bids exist |
-| POST | `/studio/artworks/{id}/images` | Multipart, several files, processed server-side (EXIF strip, WebP full and preview; 15 MB, 40 MP, 12 per artwork). **Changed from presigned direct-to-S3** (issue #42): a presigned PUT would bypass processing |
+| POST | `/studio/artworks/{id}/images` | Multipart, several files, processed server-side (EXIF strip, WebP full at 1600px and preview at 800px, watermark and copyright tag baked in (rule 10j); 15 MB, 40 MP, 12 per artwork). **Changed from presigned direct-to-S3** (issue #42): a presigned PUT would bypass processing |
 | GET / PUT / POST / DELETE | `/studio/artworks/{id}/images` · `/images/order` · `/images/{image_id}/primary` · `/images/{image_id}` | List, reorder, set primary, delete. All photo changes are 409 while in review or once approved |
 | POST | `/studio/artworks/{id}/auction` | Create auction `{starting_price, reserve_price, bid_increment, starts_at, ends_at}` |
 | PATCH | `/studio/auctions/{id}` | Editable only while `bid_count = 0` |

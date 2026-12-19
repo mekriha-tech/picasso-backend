@@ -43,7 +43,7 @@ async def upload_avatar(storage: ImageStorage, data: bytes) -> UploadedAvatar:
     InvalidImageError, ImageTooLargeError or StorageError; nothing is left stored on failure."""
     if not storage.configured:
         raise StorageNotConfiguredError("Image storage is not configured.")
-    processed = await asyncio.to_thread(image_processing.process_image, data)
+    processed = await asyncio.to_thread(image_processing.process_image, data, protect=False)
     key = f"{storage.key_prefix}/{AVATAR_DIR}/{secrets.token_hex(16)}.webp"
     url = await storage_put(storage, key, processed.preview, processed.content_type)
     return UploadedAvatar(key=key, url=url)

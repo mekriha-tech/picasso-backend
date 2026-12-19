@@ -594,12 +594,33 @@ Full artwork (`StudioArtworkOut`; money and centimetres are strings or null):
 `primary_preview_url` (on the card, and so on the full artwork too) is the primary image's 800px
 preview; see "Artwork card shape" under Public catalogue.
 
+#### Licence acceptance (issue #108)
+
+The artist confirms once: "These works are my own and I give Canvico permission to display and
+promote them." Where: the optional boolean `licence_accepted` in the body of
+`POST /me/artist-application/submit` and `POST /studio/artworks/{id}/submit`. Not asked on artwork
+create, image upload, bulk import or the admin API (those only make drafts; an admin cannot
+attest for an artist). It must be a JSON boolean (a string or number is `422`). The server stores
+the time and the terms version (`licence_accepted_at`, `licence_terms_version`) on the application,
+copied to the artist profile on approval; admins see it read-only on the artist edit page.
+
+Enforcement is a server switch (`LICENCE_ACCEPTANCE_REQUIRED`, off by default). Off: a tick is
+recorded when sent and never demanded. On: a submit without a tick answers `422` with the fixed
+copy above unless the artist already accepted the current terms version. Once accepted, later
+submits need nothing (sending `true` again does not overwrite the date). A new terms version
+(`licence_current_terms_version` changes) asks again.
+
 #### Overview and list
 
 - `GET /api/v1/studio/overview` -> `200`
   `{"total": 6, "by_status": {"draft": 5, "pending_review": 0, "published": 1, "reserved": 0,
   "sold": 0, "unlisted": 0, "removed": 0}, "by_listing_type": {"sale": 1, "auction": 0, "display": 5}, "recent": [card, ...]}`.
   `recent` is the 5 newest. Soft-deleted artworks are never counted.
+  It also carries the artist's licence state (issue #108; additive): `licence_accepted` (bool, true
+  when they accepted the CURRENT terms version), `licence_accepted_at` (ISO 8601 UTC or `null`),
+  `licence_terms_version` (the version they accepted, or `null`) and
+  `licence_current_terms_version` (a date string such as `"2026-12-19"`). Show the licence checkbox
+  while `licence_accepted` is `false`. See "Licence acceptance" below.
 - `GET /api/v1/studio/artworks?listing_type=&limit=&cursor=` -> `200`
   `{"items": [card, ...], "next_cursor": "..." | null}`. Newest first, every status except
   soft-deleted. `listing_type` is `sale`, `auction` or `display`; `limit` 1 to 100 (default 24).
@@ -653,6 +674,10 @@ All answer `200` with the full artwork. `404` as for every artwork route; a `rem
 the `409` above.
 
 - `POST /api/v1/studio/artworks/{id}/submit` - `draft` -> `pending_review`; clears `review_note`.
+  Optional JSON body `{"licence_accepted": true}` (see "Licence acceptance"; sending no body still
+  works). `422` `{"detail": {"licence_accepted": ["Confirm that these works are your own and that
+  you give Canvico permission to display and promote them."]}}` when the server requires the
+  licence and the artist has not accepted the current terms version.
   `409`: `Artwork needs a title, year, and medium before it can be published.`,
   `Artwork needs at least one image before it can be published.`,
   `This artwork is already waiting for review.`, or
@@ -715,6 +740,7 @@ works.
     "location": null, "primary_medium": null,
     "years_practising": 5, "website_url": null, "instagram": null, "statement": null,
     "submitted_at": null, "reviewed_at": null, "rejection_reason": null,
+    "licence_accepted_at": null, "licence_terms_version": null,
     "works": [
       { "slot_index": 0, "title": "string", "year": 2024, "medium": "string",
         "dimensions": "string", "image_url": "https://...", "preview_url": "https://..." }
@@ -723,7 +749,7 @@ works.
   ```
 - `404` → `{"detail": "No application yet"}`
 
-`image_url` is always the final, renderable URL (an uploaded photo's 2400px WebP, or the external
+`image_url` is always the final, renderable URL (an uploaded photo's 1600px WebP, or the external
 link the applicant gave). `preview_url` is the 800px WebP for uploaded photos and `null` for an
 external link. After a rejection, an uploaded photo's files are deleted and its `image_url` becomes
 `""` (only visible to admins; the applicant no longer sees a rejected application).
@@ -785,8 +811,8 @@ Clears one work slot on the draft. Accepts `0`, `1` or `2` (`2` only so an old t
 
 Uploads a photo for a work. `multipart/form-data` with one file field named **`file`** (JPEG, PNG or
 WebP, up to 15 MB and 40 megapixels). The filename and declared content type are ignored; the bytes
-must decode as a real image. The server stores a WebP full image (long edge <= 2400px) and an 800px
-preview; the original is not kept. `slot` must be `0` or `1`.
+must decode as a real image. The server stores a WebP full image (long edge <= 1600px, watermarked with the applicant's name) and an 800px
+watermarked preview; the original is not kept. `slot` must be `0` or `1`.
 ```
 curl -X POST .../api/v1/me/artist-application/works/0/image \
   -H "Authorization: Bearer <token>" -F "file=@painting.jpg"
@@ -806,7 +832,9 @@ the old files. Only the caller's own application, and only while it is a `draft`
 - `413` → `{"detail": "Image is too large. The maximum size is 15 MB."}` or
   `{"detail": "Image dimensions are too large. The maximum is 40 megapixels."}`
 - `422` → `{"detail": "That file is not a valid JPEG, PNG or WebP image."}` or
-  `{"detail": "slot must be 0 or 1"}` (also FastAPI's standard `422` when `file` is missing)
+  `{"detail": "slot must be 0 or 1"}`, or
+  `{"detail": "Add your name before uploading photos, so your name can be on the watermark."}`
+  when the application has no `full_name` yet (also FastAPI's standard `422` when `file` is missing)
 - `502` → `{"detail": "Could not store the image."}`; `503` → `{"detail": "Image storage is not configured."}`
 
 #### `DELETE /api/v1/me/artist-application/works/{slot}/image`
@@ -823,7 +851,8 @@ rejects the application, and are never deleted while an artwork still uses them.
 #### `POST /api/v1/me/artist-application/submit`
 
 Submits the open application for admin review. Works are optional (0 to 2); `full_name` and
-`phone` must be present.
+`phone` must be present. Optional JSON body `{"licence_accepted": true}` (omit the body entirely
+if not ticked; see "Licence acceptance").
 - `200` → `ArtistApplicationOut` with `status: "submitted"`
 - `404` → `{"detail": "No application yet"}`
 - `409` → `{"detail": "This application has already been submitted."}`
@@ -834,6 +863,9 @@ Submits the open application for admin review. Works are optional (0 to 2); `ful
       "phone": ["Tell us your phone number."]
   } }
   ```
+  When the server requires the licence and the box was not ticked, the same shape carries
+  `"licence_accepted": ["Confirm that these works are your own and that you give Canvico permission
+  to display and promote them."]` (together with any other errors).
   A work created by upload but never given a title returns `"works": ["Give each work a title."]`.
   Two whole-application (not field-specific) errors use the `non_field_errors` key instead of a
   field name:
@@ -937,7 +969,7 @@ bucket, chosen by the server's `STORAGE_BACKEND`; see `docs/STORAGE.md`) and ser
 URL, never through the API. The URL host therefore depends on the provider and can change when the
 store is migrated (the old URLs are updated in the database), so never hard-code it; use the `url`
 and `preview_url` values as returned. Each
-upload produces two WebP files (full size, long edge at most 2400px; preview, at most 800px), with
+upload produces two WebP files (full size, long edge at most 1600px, watermarked; preview, at most 800px), with
 EXIF/GPS removed, stored under random keys prefixed with the deployment's `ENVIRONMENT`
 (`production/artworks/<random>.webp`; on Cloudinary the delivery URL is the same path under
 `https://res.cloudinary.com/<cloud>/image/upload/`). `artworks.primary_image_url` always equals the primary
@@ -946,7 +978,7 @@ image's full-size `url`. Every image response item has this shape (`ArtworkImage
 ```json
 {"id": "uuid", "artwork_id": "uuid", "url": "https://.../production/artworks/<random>.webp",
  "preview_url": "https://.../production/artworks/<random>.webp", "alt_text": null,
- "sort_order": 0, "is_primary": true, "width_px": 2400, "height_px": 1600}
+ "sort_order": 0, "is_primary": true, "width_px": 1600, "height_px": 1067}
 ```
 
 `preview_url` is `null` for older rows that use an external URL. Common errors on all routes:
@@ -1288,7 +1320,7 @@ All params optional.
 }
 ```
 `primary_preview_url` is the primary image's preview (WebP, long edge at most 800px): use it for
-grids and thumbnails. `primary_image_url` is unchanged (full size, at most 2400px). The preview is
+grids and thumbnails. `primary_image_url` is unchanged (full size, at most 1600px). The preview is
 `null` when there is none (external-URL images such as seeded rows, or no image at all); the
 server does not substitute the full URL, so render
 `primary_preview_url ?? primary_image_url`.

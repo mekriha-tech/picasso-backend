@@ -251,13 +251,13 @@ def test_no_files_and_unconfigured_storage(panel):
 def test_image_processing_runs_off_the_event_loop(panel, monkeypatch):
     real, on_loop = image_processing.process_image, []
 
-    def spy(data):
+    def spy(data, *args):
         try:
             asyncio.get_running_loop()
             on_loop.append(True)
         except RuntimeError:
             on_loop.append(False)
-        return real(data)
+        return real(data, *args)
 
     monkeypatch.setattr(image_processing, "process_image", spy)
     panel.upload(("a.jpg", make_image_bytes()))

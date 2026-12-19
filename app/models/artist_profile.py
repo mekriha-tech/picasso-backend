@@ -29,6 +29,10 @@ class ArtistProfile(Base):
     # Admin-only. NULL = automatic (Master at 15+ years practising, else Emerging); see
     # app/services/artist_tier.py. The effective tier is derived on read, never stored.
     tier_override: Mapped[str | None] = mapped_column(Text)
+    # When the artist confirmed the licence statement (app/services/licence.py) and which version
+    # of the terms they confirmed. Both NULL until then. Admin-visible, read-only.
+    licence_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    licence_terms_version: Mapped[str | None] = mapped_column(Text)
     is_featured: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
