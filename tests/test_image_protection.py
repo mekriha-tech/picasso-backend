@@ -71,7 +71,7 @@ def test_watermark_readable_on_light_and_dark_art():
 
 
 def test_no_artist_name_means_no_watermark_and_no_metadata():
-    out = ip.process_image(make_image_bytes("JPEG", exif=True))
+    out = ip.process_image(make_image_bytes("JPEG", exif=True), protect=False)
     img = Image.open(io.BytesIO(out.full))
     assert not img.getexif() and "xmp" not in img.info
 
@@ -95,6 +95,11 @@ def test_name_is_escaped_and_odd_characters_do_not_break_processing():
     xmp = img.info["xmp"]
     xmp = xmp.decode() if isinstance(xmp, bytes) else xmp
     assert "<b>" not in xmp and "\x00" not in xmp
+
+
+def test_default_call_is_protected():
+    out = ip.process_image(make_image_bytes("JPEG"))
+    assert dict(Image.open(io.BytesIO(out.full)).getexif())[0x8298] == "(c) Artist - Canvico"
 
 
 def test_blank_name_falls_back_to_generic_label():

@@ -811,8 +811,8 @@ Clears one work slot on the draft. Accepts `0`, `1` or `2` (`2` only so an old t
 
 Uploads a photo for a work. `multipart/form-data` with one file field named **`file`** (JPEG, PNG or
 WebP, up to 15 MB and 40 megapixels). The filename and declared content type are ignored; the bytes
-must decode as a real image. The server stores a WebP full image (long edge <= 2400px) and an 800px
-preview; the original is not kept. `slot` must be `0` or `1`.
+must decode as a real image. The server stores a WebP full image (long edge <= 1600px, watermarked with the applicant's name) and an 800px
+watermarked preview; the original is not kept. `slot` must be `0` or `1`.
 ```
 curl -X POST .../api/v1/me/artist-application/works/0/image \
   -H "Authorization: Bearer <token>" -F "file=@painting.jpg"
@@ -832,7 +832,9 @@ the old files. Only the caller's own application, and only while it is a `draft`
 - `413` → `{"detail": "Image is too large. The maximum size is 15 MB."}` or
   `{"detail": "Image dimensions are too large. The maximum is 40 megapixels."}`
 - `422` → `{"detail": "That file is not a valid JPEG, PNG or WebP image."}` or
-  `{"detail": "slot must be 0 or 1"}` (also FastAPI's standard `422` when `file` is missing)
+  `{"detail": "slot must be 0 or 1"}`, or
+  `{"detail": "Add your name before uploading photos, so your name can be on the watermark."}`
+  when the application has no `full_name` yet (also FastAPI's standard `422` when `file` is missing)
 - `502` → `{"detail": "Could not store the image."}`; `503` → `{"detail": "Image storage is not configured."}`
 
 #### `DELETE /api/v1/me/artist-application/works/{slot}/image`
@@ -967,7 +969,7 @@ bucket, chosen by the server's `STORAGE_BACKEND`; see `docs/STORAGE.md`) and ser
 URL, never through the API. The URL host therefore depends on the provider and can change when the
 store is migrated (the old URLs are updated in the database), so never hard-code it; use the `url`
 and `preview_url` values as returned. Each
-upload produces two WebP files (full size, long edge at most 2400px; preview, at most 800px), with
+upload produces two WebP files (full size, long edge at most 1600px, watermarked; preview, at most 800px), with
 EXIF/GPS removed, stored under random keys prefixed with the deployment's `ENVIRONMENT`
 (`production/artworks/<random>.webp`; on Cloudinary the delivery URL is the same path under
 `https://res.cloudinary.com/<cloud>/image/upload/`). `artworks.primary_image_url` always equals the primary
@@ -976,7 +978,7 @@ image's full-size `url`. Every image response item has this shape (`ArtworkImage
 ```json
 {"id": "uuid", "artwork_id": "uuid", "url": "https://.../production/artworks/<random>.webp",
  "preview_url": "https://.../production/artworks/<random>.webp", "alt_text": null,
- "sort_order": 0, "is_primary": true, "width_px": 2400, "height_px": 1600}
+ "sort_order": 0, "is_primary": true, "width_px": 1600, "height_px": 1067}
 ```
 
 `preview_url` is `null` for older rows that use an external URL. Common errors on all routes:
@@ -1318,7 +1320,7 @@ All params optional.
 }
 ```
 `primary_preview_url` is the primary image's preview (WebP, long edge at most 800px): use it for
-grids and thumbnails. `primary_image_url` is unchanged (full size, at most 2400px). The preview is
+grids and thumbnails. `primary_image_url` is unchanged (full size, at most 1600px). The preview is
 `null` when there is none (external-URL images such as seeded rows, or no image at all); the
 server does not substitute the full URL, so render
 `primary_preview_url ?? primary_image_url`.

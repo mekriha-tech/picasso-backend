@@ -40,6 +40,13 @@ LEGACY_WORK_SLOTS = 3
 DEFAULT_PRIMARY_MEDIUM = "Mixed media"
 
 
+NAME_FIRST = "Add your name before uploading photos, so your name can be on the watermark."
+
+
+class ApplicationNameRequiredError(Exception):
+    pass
+
+
 class ApplicationNotEditableError(Exception):
     """Raised when trying to change an application that's no longer a draft, or no longer
     submitted/under_review (see Task 9's use of this for approve/reject/claim)."""
@@ -219,12 +226,16 @@ async def upload_application_work_image(
         raise ApplicationNotEditableError(NOT_EDITABLE)
     if not storage.configured:
         raise StorageNotConfiguredError("Image storage is not configured.")
+    # The photo is watermarked with the applicant's name and never re-marked, so the name must
+    # exist first (otherwise it would read "(c) Artist").
+    if not (application.full_name or "").strip():
+        raise ApplicationNameRequiredError(NAME_FIRST)
 
     application_id = application.id
     # Validate, decode and re-encode before taking any lock. Raises InvalidImageError /
     # ImageTooLargeError with the existing copy.
     processed = await asyncio.to_thread(
-        image_processing.process_image, data, application.full_name or ""
+        image_processing.process_image, data, application.full_name.strip()
     )
 
     # Re-read the status under a row lock so a concurrent submit cannot be overtaken.

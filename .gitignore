@@ -215,4 +215,6 @@ marimo/_lsp/
 __marimo__/
 
 # Streamlit
-.streamlit/secrets.tomlreprocess-log*.jsonl
+.streamlit/secrets.toml
+reprocess-log*.jsonl
+

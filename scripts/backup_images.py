@@ -3,12 +3,12 @@ and preview) to a PRIVATE location. Run this and check its report BEFORE scripts
 Procedure: docs/STORAGE.md, "Image protection".
 
     # a private local folder (outside this repository)
-    python scripts/backup_images.py --source r2 --to-dir ~/canvico-image-backup --dry-run
-    python scripts/backup_images.py --source r2 --to-dir ~/canvico-image-backup
+    python scripts/backup_images.py --source cloudinary --to-dir ~/canvico-image-backup --dry-run
+    python scripts/backup_images.py --source cloudinary --to-dir ~/canvico-image-backup
 
     # a private bucket that is NOT the public image bucket (credentials in BACKUP_S3_* variables)
-    python scripts/backup_images.py --source r2 --to-s3 --dry-run
-    python scripts/backup_images.py --source r2 --to-s3
+    python scripts/backup_images.py --source cloudinary --to-s3 --dry-run
+    python scripts/backup_images.py --source cloudinary --to-s3
 
 What it does: reads the DATABASE_URL's artwork_images rows on --source, downloads each full-size and
 preview object from its public URL, writes it to the backup under its own storage key, checks the

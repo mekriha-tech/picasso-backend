@@ -8,9 +8,9 @@ restore: docs/STORAGE.md, "Image protection".
 DRY RUN BY DEFAULT. Without --confirm it downloads and processes images in memory to report
 counts and a sample of 3 before/after file sizes, and writes, changes and deletes nothing.
 
-    python scripts/reprocess_images.py --source r2 --backup-dir ~/canvico-image-backup
-    ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source r2 --backup-dir ... --confirm
-    ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source r2 --backup-dir ... --confirm --delete-old
+    python scripts/reprocess_images.py --source cloudinary --backup-dir ~/canvico-image-backup
+    ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source cloudinary --backup-dir ... --confirm
+    ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source cloudinary --backup-dir ... --confirm --delete-old
 
 --confirm needs ALLOW_REPROCESS=1 in the environment (a second, deliberate step). Each image is
 only changed if its full and preview objects are in the backup with the exact same size; otherwise

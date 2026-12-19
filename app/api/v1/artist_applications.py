@@ -144,6 +144,8 @@ async def upload_my_application_work_image(
         work = await applications_service.upload_application_work_image(db, storage, application, slot, data)
     except ApplicationNotEditableError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    except applications_service.ApplicationNameRequiredError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     except (
         image_processing.InvalidImageError,
         image_processing.ImageTooLargeError,

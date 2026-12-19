@@ -60,10 +60,10 @@ def test_downsizes_long_edges_and_never_upscales():
 def test_strips_exif_and_gps():
     data = make_image_bytes("JPEG", exif=True)
     assert Image.open(io.BytesIO(data)).getexif()  # the input really has EXIF
-    out = ip.process_image(data)
+    out = ip.process_image(data, protect=False)
     for blob in (out.full, out.preview):
         img = Image.open(io.BytesIO(blob))
-        assert not img.getexif()
+        assert set(img.getexif()) <= {0x8298}  # only the copyright tag may remain
         assert b"SecretCameraMaker" not in blob
 
 

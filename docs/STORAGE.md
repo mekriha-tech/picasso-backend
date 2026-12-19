@@ -90,6 +90,10 @@ Cloudinary images are downloaded from their public delivery URL.
 
 ## Image protection (issue #108)
 
+**Live provider: Cloudinary** (images are served from `res.cloudinary.com`). Every command below
+uses `--source cloudinary`; use `r2` or `s3` only if the images have been moved there. A backup
+that reports "NOTHING TO BACK UP" means `--source` does not match where the images are.
+
 Goal: nobody can download a print-quality, unmarked copy from the site. Screenshots cannot be
 stopped; every copy is marked and impractical. What the code does for NEW uploads
 (`app/services/image_processing.py`):
@@ -121,9 +125,9 @@ a first copy.
 
 ```
 # 1a. dry run: counts only, downloads and writes nothing
-python scripts/backup_images.py --source r2 --to-s3 --dry-run
+python scripts/backup_images.py --source cloudinary --to-s3 --dry-run
 # 1b. real run (re-runnable; continues where it stopped)
-python scripts/backup_images.py --source r2 --to-s3
+python scripts/backup_images.py --source cloudinary --to-s3
 ```
 Inputs: `DATABASE_URL` and the normal storage variables (to read the rows and the public URLs),
 `ENVIRONMENT` (only that prefix is backed up), and either `--to-dir <folder>` (refused inside the
@@ -138,7 +142,7 @@ source, has no delete code at all, writes without any ACL, checks every object's
 writing and exits non-zero while anything is missing. The owner must see `VERIFIED` before step 4.
 Not covered: draft application photos that are not yet attached to an artwork, and artist avatars.
 
-**Restore (if ever needed):** copy the objects back from the backup to the public bucket under
+**Restore (if ever needed), S3/R2:** copy the objects back from the backup to the public bucket under
 the same key (`aws s3 cp --recursive s3://<private>/image-backup/ s3://<public>/` with the
 right endpoint, or copy the folder), then point the rows back at them: step 4's log
 (`reprocess-log.jsonl`, one JSON line per changed image with old and new keys and URLs) has the
@@ -146,17 +150,24 @@ old values for each `artwork_images` row; set `url`, `preview_url`, `storage_key
 `preview_storage_key` back and clear `protected_at`. Restoring is manual by design; the old keys
 exist in the backup even if the old public objects were deleted.
 
+**Restore on Cloudinary:** copying files back does not work there. Re-upload each backed-up file
+(the backup folder or bucket mirrors the storage keys; the key is the Cloudinary `public_id`,
+without the `.webp`) to Cloudinary under that same `public_id` (Media Library upload, or the
+Upload API with `public_id` set and `overwrite=false`), then point the rows back using
+`reprocess-log.jsonl` as above. This path has NOT been tested against a real Cloudinary account.
+Do not run `--delete-old` on Cloudinary until you have restored one test image this way.
+
 **Step 2 and 3 (code, ships with this change):** the 1600px cap and the watermark apply to every
 upload from the deploy onwards. Existing images are unchanged until step 4.
 
 **Step 4. Re-process existing images. NOT RUN until the owner says so.**
 ```
 # dry run (the default): reports counts and a sample of 3 before/after sizes; changes nothing
-python scripts/reprocess_images.py --source r2 --backup-dir <the backup> 
+python scripts/reprocess_images.py --source cloudinary --backup-dir <the backup> 
 # apply (needs both the flag and the environment variable)
-ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source r2 --backup-dir <the backup> --confirm
+ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source cloudinary --backup-dir <the backup> --confirm
 # later, when happy, remove the old unmarked public objects
-ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source r2 --backup-dir <the backup> --confirm --delete-old
+ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source cloudinary --backup-dir <the backup> --confirm --delete-old
 ```
 For each image still without `protected_at`: the full and preview objects must be in the backup
 with the identical size, otherwise the image is reported BLOCKED and untouched. It then builds the
@@ -171,9 +182,26 @@ checking a few artworks on the site. Cloudinary and CDN caches can keep serving 
 a while after deletion. Quality note: the new files are re-encoded from the stored 2400px WebP,
 so they lose a little more detail than a fresh upload would; originals are in the backup.
 
+### Images that are not in the backup yet (run both scripts again)
+
+The backup and re-process cover what is stored when they run. Photos attached to applications
+that are still pending, and anything uploaded between the backup and the re-process, are not in
+the first backup. New uploads from the deploy onwards are already marked, but a pending
+application photo uploaded BEFORE the deploy is approved later with `protected_at` NULL and an
+unmarked 2400px file. So: after the deploy, once pending applications are decided (or after a
+few weeks), run `backup_images.py` again and then `reprocess_images.py`; both skip finished rows.
+Application photos need the applicant's name to be set first (the upload answers 422 otherwise),
+so the mark carries their name.
+
+### Names the watermark font cannot draw
+
+The bundled DejaVu Sans has no Devanagari, Bengali/Assamese or CJK glyphs; those characters are
+dropped from the mark and a name made only of them reads "Artist". Fixing that means bundling an
+extra font (for example Noto Sans Bengali / Devanagari) with its licence; it is not done here.
+
 ### Hotlink and bucket settings the owner must do (we cannot change the consoles)
 
-Cloudinary (only if Cloudinary is used; the console labels may differ, verify in the console):
+Cloudinary (the live provider; do these first; the console labels may differ, verify in the console):
 1. Settings > Security > **Strict transformations**: on, so only transformations we allow can be
    requested.
 2. Settings > Security > **Restricted media types**: tick "Resource list" (and leave "Original"
@@ -183,7 +211,7 @@ Cloudinary (only if Cloudinary is used; the console labels may differ, verify in
    Cloudflare with the rule described below, or accept that hotlinking is possible and rely on
    the watermark.
 
-Cloudflare R2 (the current provider):
+Cloudflare R2 (only if images are moved to R2):
 1. R2 > the bucket > Settings: leave **Public Development URL (r2.dev) disabled**; serve only
    through the custom domain used in `R2_PUBLIC_BASE_URL`.
 2. Cloudflare dashboard for that domain > Security > WAF > Custom rules: a rule that blocks (or

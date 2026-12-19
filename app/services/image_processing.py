@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_PIXELS = 40_000_000
@@ -111,26 +111,39 @@ def _draw_mark(layer: Image.Image, xy, text: str, font, alpha: int, anchor="la")
 
 def _full_watermark(img: Image.Image, label: str) -> Image.Image:
     """Repeated diagonal text over the whole image. Light fill with a dark outline, so it shows
-    on both light and dark art, at low opacity so the artwork is not blurred or hidden."""
+    on both light and dark art, at low opacity so the artwork is not blurred or hidden.
+
+    Drawn as two single-channel masks (glyphs, and their outline) instead of RGBA layers, which
+    keeps the peak memory per upload to a few tens of MB."""
     w, h = img.size
     size = max(18, round(max(w, h) / 30))
     font = _font(size)
+    stroke = max(1, size // 16)
     tw = math.ceil(font.getlength(label))
     cell_w, cell_h = tw + size * 3, size * 5
-    side = math.ceil(math.hypot(w, h)) + cell_w
-    layer = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    side = math.ceil(math.hypot(w, h))
+    glyphs = Image.new("L", (side, side), 0)
+    outline = Image.new("L", (side, side), 0)
+    draw_glyphs, draw_outline = ImageDraw.Draw(glyphs), ImageDraw.Draw(outline)
     alpha = round(255 * FULL_MARK_OPACITY)
     row = 0
     for y in range(-cell_h, side + cell_h, cell_h):
         offset = (row % 2) * cell_w // 2  # stagger rows so no column of gaps survives a crop
         for x in range(-cell_w + offset, side + cell_w, cell_w):
-            _draw_mark(layer, (x, y), label, font, alpha)
+            draw_glyphs.text((x, y), label, font=font, anchor="la", fill=alpha)
+            draw_outline.text(
+                (x, y), label, font=font, anchor="la", fill=alpha, stroke_width=stroke, stroke_fill=alpha
+            )
         row += 1
-    layer = layer.rotate(FULL_MARK_ANGLE, resample=Image.Resampling.BICUBIC)
     left, top = (side - w) // 2, (side - h) // 2
-    layer = layer.crop((left, top, left + w, top + h))
-    base = img.convert("RGBA")
-    return Image.alpha_composite(base, layer).convert(img.mode if img.mode in ("RGB", "RGBA") else "RGB")
+    box = (left, top, left + w, top + h)
+    glyphs = glyphs.rotate(FULL_MARK_ANGLE, resample=Image.Resampling.BICUBIC).crop(box)
+    outline = outline.rotate(FULL_MARK_ANGLE, resample=Image.Resampling.BICUBIC).crop(box)
+    ring = ImageChops.subtract(outline, glyphs)  # outline only, so the glyph interior stays light
+    out = img.convert("RGBA")
+    out.paste(Image.new("RGBA", (w, h), (0, 0, 0, 255)), (0, 0), ring)
+    out.paste(Image.new("RGBA", (w, h), (255, 255, 255, 255)), (0, 0), glyphs)
+    return out.convert(img.mode if img.mode in ("RGB", "RGBA") else "RGB")
 
 
 def _preview_watermark(img: Image.Image, label: str) -> Image.Image:
@@ -185,8 +198,10 @@ def _encode(
     return out.getvalue(), work.size
 
 
-def process_image(data: bytes, artist_name: str | None = None) -> ProcessedImage:
-    """`artist_name=None`: no watermark, no metadata (avatars). Any string, even blank, marks."""
+def process_image(data: bytes, artist_name: str | None = "", *, protect: bool = True) -> ProcessedImage:
+    """Protected by default: watermark and copyright tag, using `artist_name` (blank reads
+    "Artist"). Only an explicit `protect=False` (avatars) skips both, so a caller that forgets
+    the arguments cannot publish an unmarked artwork."""
     if len(data) > MAX_UPLOAD_BYTES:
         raise ImageTooLargeError(TOO_LARGE_MESSAGE)
     if not data:
@@ -220,7 +235,7 @@ def process_image(data: bytes, artist_name: str | None = None) -> ProcessedImage
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError, EOFError):
         raise InvalidImageError(INVALID_IMAGE_MESSAGE)
 
-    label = None if artist_name is None else watermark_label(artist_name)
+    label = watermark_label(artist_name) if protect else None
     full, size = _encode(img, FULL_MAX_EDGE, FULL_QUALITY, icc_profile, label, _full_watermark)
     preview, _ = _encode(img, PREVIEW_MAX_EDGE, PREVIEW_QUALITY, icc_profile, label, _preview_watermark)
     return ProcessedImage(full=full, preview=preview, width=size[0], height=size[1])

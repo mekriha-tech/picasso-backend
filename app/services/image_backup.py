@@ -48,6 +48,9 @@ class BackupTarget(Protocol):
 
     def put(self, key: str, data: bytes, content_type: str) -> None: ...
 
+    # Optional: `digest(key) -> str | None` returns the sha256 hex of the stored object. When a
+    # target has it, verify_backed_up compares content as well as size.
+
 
 def _safe_key(key: str) -> PurePosixPath:
     p = PurePosixPath(key)
@@ -76,6 +79,10 @@ class LocalDirTarget:
         tmp = path.with_name(path.name + ".part")
         tmp.write_bytes(data)
         os.replace(tmp, path)
+
+    def digest(self, key: str) -> str | None:
+        path = self._path(key)
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
 class S3BackupTarget:
@@ -121,10 +128,25 @@ class S3BackupTarget:
             Bucket=self.bucket, Key=self._key(key), Body=data, ContentType=content_type
         )
 
+    def digest(self, key: str) -> str | None:
+        from botocore.exceptions import ClientError
+
+        try:
+            body = self._client.get_object(Bucket=self.bucket, Key=self._key(key))["Body"].read()
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise
+        return hashlib.sha256(body).hexdigest()
+
 
 def verify_backed_up(target: BackupTarget, key: str, data: bytes) -> bool:
-    """True when the backup holds `key` with exactly the size of `data`."""
-    return target.size(key) == len(data)
+    """True when the backup holds `key` with exactly the size of `data` and, when the target can
+    read it back (`digest`), exactly its sha256 too."""
+    if target.size(key) != len(data):
+        return False
+    digest = getattr(target, "digest", None)
+    return digest is None or digest(key) == hashlib.sha256(data).hexdigest()
 
 
 @dataclass
@@ -148,7 +170,7 @@ class BackupReport:
             f"images on this provider:              {self.images_scanned}",
             f"objects to back up (full + preview):  {self.objects_expected}",
             f"objects copied now:                   {self.objects_copied}",
-            f"already in the backup (size ok):      {self.already_present}",
+            f"already in the backup (size/hash ok): {self.already_present}",
             f"bytes in the backup:                  {self.bytes_total}",
             f"skipped (external URL, no provider):  {self.skipped_external}",
             f"skipped (not owned by this env):      {self.skipped_not_owned}",
@@ -157,17 +179,23 @@ class BackupReport:
         out += [f"  ! {e}" for e in self.errors]
         if not self.dry_run:
             done = self.objects_copied + self.already_present
-            out.append(
-                f"VERIFIED: {done} of {self.objects_expected} objects are in the backup."
-                if not self.errors and done == self.objects_expected
-                else "NOT COMPLETE: fix the errors above and run the same command again."
-            )
+            if self.objects_expected == 0:
+                out.append(
+                    "NOTHING TO BACK UP: no stored images matched. Check --source (the provider "
+                    "the images are on now) and ENVIRONMENT."
+                )
+            else:
+                out.append(
+                    f"VERIFIED: {done} of {self.objects_expected} objects are in the backup."
+                    if not self.errors and done == self.objects_expected
+                    else "NOT COMPLETE: fix the errors above and run the same command again."
+                )
         return out
 
     @property
     def complete(self) -> bool:
         return (
-            not self.dry_run and not self.errors
+            not self.dry_run and not self.errors and self.objects_expected > 0
             and self.objects_copied + self.already_present == self.objects_expected
         )
 

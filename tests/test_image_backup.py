@@ -212,3 +212,17 @@ def test_script_main_dry_run_uses_no_credentials_and_prints_counts(harness, src,
     assert harness.run(go()) == 0
     out = capsys.readouterr().out
     assert "DRY RUN" in out and "objects to back up" in out and not (tmp_path / "bk").exists()
+
+
+def test_same_size_but_different_content_is_not_verified(tmp_path):
+    t = LocalDirTarget(tmp_path / "bk")
+    t.put("staging/artworks/a.webp", b"abc", "image/webp")
+    assert not verify_backed_up(t, "staging/artworks/a.webp", b"abd")
+
+
+def test_empty_backup_is_not_complete_and_says_so(harness, src, tmp_path):
+    r = run(harness, src, LocalDirTarget(tmp_path / "bk"))
+    assert r.objects_expected == 0 and not r.complete
+    lines = r.lines()
+    assert any("NOTHING TO BACK UP" in line for line in lines)
+    assert not any("VERIFIED" in line for line in lines)
