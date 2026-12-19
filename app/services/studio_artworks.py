@@ -19,8 +19,9 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
-from app.services import artwork_admin
+from app.services import artwork_admin, licence
 from app.services import artworks as artworks_service
 from app.services.artwork_images import (
     ARTWORK_NOT_FOUND,
@@ -169,7 +170,14 @@ async def overview(db: AsyncSession, owner_id: uuid.UUID) -> dict:
         by_status[status.value] += count
         by_listing_type[listing_type.value] += count
     recent, _ = await list_own_artworks(db, owner_id, limit=RECENT_LIMIT)
+    profile = (
+        await db.execute(select(ArtistProfile).where(ArtistProfile.id == owner_id))
+    ).scalars().one()
     return {
+        "licence_accepted": licence.is_accepted(profile),
+        "licence_accepted_at": profile.licence_accepted_at,
+        "licence_terms_version": profile.licence_terms_version,
+        "licence_current_terms_version": licence.LICENCE_TERMS_VERSION,
         "total": sum(by_status.values()),
         "by_status": by_status,
         "by_listing_type": by_listing_type,
@@ -271,7 +279,7 @@ async def _move(db: AsyncSession, artwork: Artwork, status: ArtworkStatus) -> Ar
 
 
 async def submit_own_artwork(
-    db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID
+    db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID, licence_accepted: bool = False
 ) -> Artwork:
     artwork = await lock_artwork(db, artwork_id, owner_id)
     if artwork.status == ArtworkStatus.pending_review:
@@ -283,6 +291,16 @@ async def submit_own_artwork(
     except artworks_service.ArtworkNotPublishableError:
         await db.rollback()
         raise
+    profile = (
+        await db.execute(select(ArtistProfile).where(ArtistProfile.id == owner_id).with_for_update())
+    ).scalars().one()
+    try:
+        licence.apply_acceptance(profile, licence_accepted)  # committed together with the move
+    except licence.LicenceRequiredError as exc:
+        await db.rollback()
+        raise artwork_admin.ArtworkValidationError(
+            {field: msgs[0] for field, msgs in exc.errors.items()}
+        )
     return await _move(db, artwork, ArtworkStatus.pending_review)
 
 

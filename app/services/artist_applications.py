@@ -16,7 +16,7 @@ from app.services.cooldowns import is_in_reapply_cooldown, reapply_available_at
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ListingType, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
-from app.services import image_processing
+from app.services import image_processing, licence
 from app.services import notifications as notifications_service
 from app.services.slugs import generate_unique_slug
 from app.services.storage import (
@@ -122,6 +122,7 @@ def _clear_stored_fields(work: ApplicationWork) -> None:
     work.storage_provider = None
     work.storage_key = None
     work.preview_storage_key = None
+    work.protected_at = None
 
 
 async def _file_still_referenced(db: AsyncSession, key: str) -> bool:
@@ -222,7 +223,9 @@ async def upload_application_work_image(
     application_id = application.id
     # Validate, decode and re-encode before taking any lock. Raises InvalidImageError /
     # ImageTooLargeError with the existing copy.
-    processed = await asyncio.to_thread(image_processing.process_image, data)
+    processed = await asyncio.to_thread(
+        image_processing.process_image, data, application.full_name or ""
+    )
 
     # Re-read the status under a row lock so a concurrent submit cannot be overtaken.
     locked = (
@@ -259,6 +262,7 @@ async def upload_application_work_image(
         work.storage_provider = storage.provider
         work.storage_key = full_key
         work.preview_storage_key = preview_key
+        work.protected_at = datetime.now(timezone.utc)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -323,7 +327,9 @@ async def get_last_rejected_application(db: AsyncSession, user_id: uuid.UUID) ->
     return result.scalars().first()
 
 
-async def submit_application(db: AsyncSession, application: ArtistApplication) -> ArtistApplication:
+async def submit_application(
+    db: AsyncSession, application: ArtistApplication, licence_accepted: bool = False
+) -> ArtistApplication:
     if application.status != ApplicationStatus.draft:
         raise ApplicationNotEditableError("This application has already been submitted.")
 
@@ -337,6 +343,8 @@ async def submit_application(db: AsyncSession, application: ArtistApplication) -
         errors["full_name"] = ["Tell us your name."]
     if not application.phone:
         errors["phone"] = ["Tell us your phone number."]
+    if licence.is_missing(application, licence_accepted):
+        errors["licence_accepted"] = [licence.LICENCE_REQUIRED_MESSAGE]
     if errors:
         raise ApplicationValidationError(errors)
 
@@ -356,6 +364,7 @@ async def submit_application(db: AsyncSession, application: ArtistApplication) -
                 {"non_field_errors": [f"You can reapply on {available_at.date().isoformat()}."]}
             )
 
+    licence.apply_acceptance(application, licence_accepted)
     application.status = ApplicationStatus.submitted
     application.submitted_at = func.now()
     user.artist_status = ArtistStatus.pending
@@ -396,6 +405,8 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
         statement=application.statement,
         website_url=application.website_url,
         instagram=application.instagram,
+        licence_accepted_at=application.licence_accepted_at,
+        licence_terms_version=application.licence_terms_version,
     )
     db.add(profile)
     await db.flush()
@@ -426,6 +437,7 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
             artwork_id=artwork.id, url=work.image_url, preview_url=work.preview_url,
             storage_provider=work.storage_provider, storage_key=work.storage_key,
             preview_storage_key=work.preview_storage_key, is_primary=True, sort_order=0,
+            protected_at=work.protected_at,
         ))
 
     application.status = ApplicationStatus.approved

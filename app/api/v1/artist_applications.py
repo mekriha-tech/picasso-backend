@@ -7,6 +7,7 @@ from app.db.session import get_db
 from app.models.user import User
 from app.schemas.artist_application import (
     ArtistApplicationIn, ArtistApplicationOut, ApplicationWorkIn, ApplicationWorkOut,
+    LicenceAcceptanceIn,
 )
 from app.services import artist_applications as applications_service
 from app.services import image_processing
@@ -37,6 +38,8 @@ def _to_out(application, works) -> dict:
         "submitted_at": application.submitted_at,
         "reviewed_at": application.reviewed_at,
         "rejection_reason": application.rejection_reason,
+        "licence_accepted_at": application.licence_accepted_at,
+        "licence_terms_version": application.licence_terms_version,
         "works": [_work_out(w) for w in works],
     }
 
@@ -172,12 +175,15 @@ async def delete_my_application_work_image(
 
 @router.post("/me/artist-application/submit", response_model=ArtistApplicationOut)
 async def submit_my_application(
+    payload: LicenceAcceptanceIn | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     application = await _get_own_open_application_or_404(db, current_user)
     try:
-        application = await applications_service.submit_application(db, application)
+        application = await applications_service.submit_application(
+            db, application, bool(payload and payload.licence_accepted)
+        )
     except ApplicationNotEditableError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except applications_service.ApplicationValidationError as exc:

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 import re
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, StrictBool, field_validator
 
 from app.services.phone import normalize_indian_mobile
 
@@ -65,6 +65,14 @@ class ArtistApplicationIn(BaseModel):
         return v
 
 
+class LicenceAcceptanceIn(BaseModel):
+    """Optional body of the two submit endpoints (application, artwork). Send `true` only when the
+    artist ticked "These works are my own and I give Canvico permission to display and promote
+    them." A JSON string or number is rejected."""
+
+    licence_accepted: StrictBool = False
+
+
 class ArtistApplicationOut(BaseModel):
     id: uuid.UUID
     status: str
@@ -80,6 +88,8 @@ class ArtistApplicationOut(BaseModel):
     submitted_at: datetime | None
     reviewed_at: datetime | None
     rejection_reason: str | None
+    licence_accepted_at: datetime | None = None
+    licence_terms_version: str | None = None
     works: list[ApplicationWorkOut]
 
 

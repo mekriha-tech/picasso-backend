@@ -91,6 +91,12 @@ class Settings(BaseSettings):
             )
         )
 
+    # Artist licence acceptance ("these works are my own and I give Canvico permission to display
+    # and promote them", issue #108). OFF: the tick is recorded when sent but never demanded, so
+    # the frontend checkbox can ship first. ON: submitting an application or an artwork without
+    # having accepted the current terms version answers 422.
+    LICENCE_ACCEPTANCE_REQUIRED: bool = False
+
     # Refresh-token cookie must be Secure everywhere except local dev (PRD §3.9)
     @computed_field
     @property

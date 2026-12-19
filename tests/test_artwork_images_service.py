@@ -74,7 +74,8 @@ def test_stored_objects_have_no_exif(harness):
     upload(harness, st, aid, exif=True)
     for data, ctype in st.objects.values():
         assert ctype == "image/webp"
-        assert not Image.open(io.BytesIO(data)).getexif()
+        # only the controlled copyright tag survives: no camera data, no GPS
+        assert set(Image.open(io.BytesIO(data)).getexif()) == {0x8298}
 
 
 def test_invalid_upload_stores_nothing(harness):

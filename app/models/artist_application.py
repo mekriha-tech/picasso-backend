@@ -42,6 +42,8 @@ class ArtistApplication(Base):
     website_url: Mapped[str | None] = mapped_column(Text)
     instagram: Mapped[str | None] = mapped_column(Text)
     statement: Mapped[str | None] = mapped_column(Text)
+    licence_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    licence_terms_version: Mapped[str | None] = mapped_column(Text)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))

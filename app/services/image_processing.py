@@ -8,23 +8,44 @@ Rules:
 - Size and pixel-count limits are checked before the pixels are decoded (decompression bombs).
 - Output is re-encoded from the decoded pixels, which drops EXIF/GPS and every other metadata
   block. Only the colour profile (ICC) is carried over so colours stay accurate.
-- A full-size derivative (long edge <= 2400px) and a preview (long edge <= 800px) are produced,
-  both as WebP. Images are never upscaled.
+- A full-size derivative (long edge <= 1600px) and a preview (long edge <= 800px) are produced,
+  both as WebP. Images are never upscaled. 1600px is the public size cap: nobody should be able
+  to download a print-quality copy from the site.
+- When an artist name is given, the full image carries a faint repeated diagonal "(c) <name> .
+  Canvico" mark and the preview a small corner mark, baked into the pixels, plus a minimal
+  copyright tag (EXIF Copyright and an XMP rights block with a URL). Nothing else is written:
+  no GPS, no camera data. Without a name (avatars) there is no mark and no metadata at all.
+- The watermark font is DejaVu Sans (Bitstream Vera licence, which allows bundling and
+  redistribution; see app/assets/fonts/DEJAVU-LICENSE.txt).
 """
 import io
+import math
+import re
+import unicodedata
 import warnings
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_PIXELS = 40_000_000
-FULL_MAX_EDGE = 2400
+FULL_MAX_EDGE = 1600  # public full-size cap (was 2400; see issue #108)
 PREVIEW_MAX_EDGE = 800
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
 OUTPUT_CONTENT_TYPE = "image/webp"
 FULL_QUALITY = 85
 PREVIEW_QUALITY = 80
+
+FONT_PATH = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "DejaVuSans.ttf"
+COPYRIGHT_URL = "https://canvico.com"
+BRAND = "Canvico"
+MAX_NAME_CHARS = 60
+FULL_MARK_OPACITY = 0.12  # faint diagonal repeat on the full image
+FULL_MARK_ANGLE = 30  # degrees, rising to the right
+PREVIEW_MARK_OPACITY = 0.6  # small corner mark on the preview
 
 INVALID_IMAGE_MESSAGE = "That file is not a valid JPEG, PNG or WebP image."
 TOO_LARGE_MESSAGE = "Image is too large. The maximum size is 15 MB."
@@ -48,18 +69,124 @@ class ProcessedImage:
     content_type: str = OUTPUT_CONTENT_TYPE
 
 
-def _encode(img: Image.Image, max_edge: int, quality: int, icc_profile: bytes | None) -> tuple[bytes, tuple[int, int]]:
+@lru_cache(maxsize=16)
+def _font(size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(FONT_PATH), size)
+
+
+@lru_cache(maxsize=None)
+def _glyph(ch: str) -> bytes:
+    canvas = Image.new("L", (64, 64), 0)
+    ImageDraw.Draw(canvas).text((8, 8), ch, font=_font(32), fill=255)
+    return canvas.tobytes()
+
+
+def _supported(ch: str) -> bool:
+    """True when the bundled font has a glyph for `ch` (missing ones render as the same box)."""
+    return ch.isspace() or _glyph(ch) != _glyph("\U0010fffe")
+
+
+def clean_name(name: str | None) -> str:
+    """Printable, single-spaced, length-capped, and without characters the bundled font cannot
+    draw (those would show as empty boxes). Falls back to a generic label."""
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", name or "")
+    text = "".join(ch for ch in text if _supported(ch))
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > MAX_NAME_CHARS:
+        text = text[: MAX_NAME_CHARS - 1].rstrip() + "\u2026"
+    return text or "Artist"
+
+
+def watermark_label(name: str | None) -> str:
+    return f"\u00a9 {clean_name(name)} \u00b7 {BRAND}"
+
+
+def _draw_mark(layer: Image.Image, xy, text: str, font, alpha: int, anchor="la") -> None:
+    stroke = max(1, font.size // 16)
+    ImageDraw.Draw(layer).text(
+        xy, text, font=font, anchor=anchor,
+        fill=(255, 255, 255, alpha), stroke_width=stroke, stroke_fill=(0, 0, 0, alpha),
+    )
+
+
+def _full_watermark(img: Image.Image, label: str) -> Image.Image:
+    """Repeated diagonal text over the whole image. Light fill with a dark outline, so it shows
+    on both light and dark art, at low opacity so the artwork is not blurred or hidden."""
+    w, h = img.size
+    size = max(18, round(max(w, h) / 30))
+    font = _font(size)
+    tw = math.ceil(font.getlength(label))
+    cell_w, cell_h = tw + size * 3, size * 5
+    side = math.ceil(math.hypot(w, h)) + cell_w
+    layer = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    alpha = round(255 * FULL_MARK_OPACITY)
+    row = 0
+    for y in range(-cell_h, side + cell_h, cell_h):
+        offset = (row % 2) * cell_w // 2  # stagger rows so no column of gaps survives a crop
+        for x in range(-cell_w + offset, side + cell_w, cell_w):
+            _draw_mark(layer, (x, y), label, font, alpha)
+        row += 1
+    layer = layer.rotate(FULL_MARK_ANGLE, resample=Image.Resampling.BICUBIC)
+    left, top = (side - w) // 2, (side - h) // 2
+    layer = layer.crop((left, top, left + w, top + h))
+    base = img.convert("RGBA")
+    return Image.alpha_composite(base, layer).convert(img.mode if img.mode in ("RGB", "RGBA") else "RGB")
+
+
+def _preview_watermark(img: Image.Image, label: str) -> Image.Image:
+    w, h = img.size
+    size = max(11, round(min(w, h) / 28))
+    font = _font(size)
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    margin = max(6, size // 2)
+    _draw_mark(layer, (w - margin, h - margin), label, font, round(255 * PREVIEW_MARK_OPACITY), "rd")
+    return Image.alpha_composite(img.convert("RGBA"), layer).convert(
+        img.mode if img.mode in ("RGB", "RGBA") else "RGB"
+    )
+
+
+def _copyright_metadata(label: str) -> tuple[bytes, bytes]:
+    """EXIF (Copyright only) and an XMP packet (rights text + URL only)."""
+    # EXIF ASCII fields cannot hold the (c) sign or accented letters, so EXIF gets a plain-ASCII
+    # form; XMP (UTF-8) carries the exact label.
+    ascii_label = (
+        unicodedata.normalize("NFKD", label.replace("\u00a9", "(c)").replace("\u00b7", "-"))
+        .encode("ascii", "ignore").decode()
+    )
+    exif = Image.Exif()
+    exif[0x8298] = re.sub(r"\s+", " ", ascii_label).strip()
+    xmp = (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/" xmpRights:Marked="True" '
+        f"xmpRights:WebStatement={quoteattr(COPYRIGHT_URL)}>"
+        f'<dc:rights><rdf:Alt><rdf:li xml:lang="x-default">{escape(label)}</rdf:li></rdf:Alt>'
+        "</dc:rights></rdf:Description></rdf:RDF></x:xmpmeta>"
+    )
+    return exif.tobytes(), xmp.encode("utf-8")
+
+
+def _encode(
+    img: Image.Image, max_edge: int, quality: int, icc_profile: bytes | None,
+    label: str | None = None, mark=None,
+) -> tuple[bytes, tuple[int, int]]:
     work = img.copy()
     work.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)  # only ever shrinks
+    if label is not None:
+        work = mark(work, label)
     out = io.BytesIO()
     kwargs = {"quality": quality, "method": 4}
     if icc_profile:
         kwargs["icc_profile"] = icc_profile
+    if label is not None:
+        kwargs["exif"], kwargs["xmp"] = _copyright_metadata(label)
     work.save(out, format="WEBP", **kwargs)
     return out.getvalue(), work.size
 
 
-def process_image(data: bytes) -> ProcessedImage:
+def process_image(data: bytes, artist_name: str | None = None) -> ProcessedImage:
+    """`artist_name=None`: no watermark, no metadata (avatars). Any string, even blank, marks."""
     if len(data) > MAX_UPLOAD_BYTES:
         raise ImageTooLargeError(TOO_LARGE_MESSAGE)
     if not data:
@@ -93,6 +220,7 @@ def process_image(data: bytes) -> ProcessedImage:
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError, EOFError):
         raise InvalidImageError(INVALID_IMAGE_MESSAGE)
 
-    full, size = _encode(img, FULL_MAX_EDGE, FULL_QUALITY, icc_profile)
-    preview, _ = _encode(img, PREVIEW_MAX_EDGE, PREVIEW_QUALITY, icc_profile)
+    label = None if artist_name is None else watermark_label(artist_name)
+    full, size = _encode(img, FULL_MAX_EDGE, FULL_QUALITY, icc_profile, label, _full_watermark)
+    preview, _ = _encode(img, PREVIEW_MAX_EDGE, PREVIEW_QUALITY, icc_profile, label, _preview_watermark)
     return ProcessedImage(full=full, preview=preview, width=size[0], height=size[1])

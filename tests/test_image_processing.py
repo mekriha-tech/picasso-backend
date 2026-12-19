@@ -51,7 +51,7 @@ def test_rejects_too_many_pixels_before_decoding(monkeypatch):
 
 def test_downsizes_long_edges_and_never_upscales():
     big = ip.process_image(make_image_bytes("JPEG", size=(3000, 1500)))
-    assert (big.width, big.height) == (2400, 1200)
+    assert (big.width, big.height) == (1600, 800)
     assert max(Image.open(io.BytesIO(big.preview)).size) == 800
     small = ip.process_image(make_image_bytes("JPEG", size=(300, 200)))
     assert Image.open(io.BytesIO(small.preview)).size == (300, 200)

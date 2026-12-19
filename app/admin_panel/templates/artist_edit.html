@@ -9,6 +9,10 @@
   <h1>Edit profile: {{ profile.display_name }}</h1>
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <p><strong>Licence:</strong>
+    {% if profile.licence_accepted_at %}Accepted {{ profile.licence_accepted_at.strftime("%d %b %Y %H:%M") }} UTC, terms version {{ profile.licence_terms_version }}.
+    {% else %}Not accepted yet.{% endif %}
+    <small>(The artist confirmed "These works are my own and I give Canvico permission to display and promote them." Read-only.)</small></p>
   {% if stale %}<p><a href="/admin/artists/{{ profile.id }}/edit">Load the current version</a> (copy anything you typed first).</p>{% endif %}
   {% if errors %}<p class="error">Please fix the highlighted fields. Nothing was saved. If you chose a photo, choose it again.</p>{% endif %}
   <p><strong>Account email:</strong> {{ account.email }} (<a href="/admin/users/{{ account.id }}">account</a>)</p>

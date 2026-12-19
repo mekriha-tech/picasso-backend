@@ -27,7 +27,8 @@ incomplete, that is the same 503 (it does not fall back to another provider).
 ## How an image is stored
 
 - Uploads go through our own validation and processing first (`image_processing.py`: decode,
-  strip EXIF/GPS, re-encode WebP). Only the processed bytes ever reach a provider.
+  strip EXIF/GPS, cap at 1600px, watermark, re-encode WebP, add the copyright tag; see "Image
+  protection" below). Only the processed bytes ever reach a provider.
 - Two assets per image, uploaded as separate objects: the full size (`url`, `storage_key`) and the
   800px preview (`preview_url`, `preview_storage_key`). **Why two assets and not one asset plus a
   Cloudinary derivation:** the preview already exists after processing and the schema already
@@ -87,7 +88,123 @@ public URL are skipped and counted.
 Moving to S3/R2 from Cloudinary is the same command with `--from cloudinary --to r2` (or `s3`).
 Cloudinary images are downloaded from their public delivery URL.
 
+## Image protection (issue #108)
+
+Goal: nobody can download a print-quality, unmarked copy from the site. Screenshots cannot be
+stopped; every copy is marked and impractical. What the code does for NEW uploads
+(`app/services/image_processing.py`):
+
+- Full image long edge capped at **1600px** (`FULL_MAX_EDGE`, was 2400), preview 800px, never
+  upscaled, WebP quality unchanged.
+- **Watermark** baked into the pixels: on the full image a faint (12% opacity) repeated diagonal
+  "(c) <Artist display name> . Canvico" (light text with a dark outline so it shows on light and
+  dark art; staggered rows so cropping does not remove it); on the preview a small corner mark.
+  Names the bundled font cannot draw are dropped (blank name: "Artist"), at most 60 characters.
+- **Copyright tag only**: EXIF `Copyright` (plain ASCII, "(c) Name - Canvico", because EXIF cannot
+  hold the (c) sign) and an XMP block with the exact "(c) Name . Canvico" text and a web statement
+  URL (`COPYRIGHT_URL`, default `https://canvico.com`). No GPS, no camera data. Avatars get neither
+  a watermark nor a tag.
+- **Font:** DejaVu Sans 2.37 bundled at `app/assets/fonts/DejaVuSans.ttf`. Licence: Bitstream Vera
+  licence plus public-domain DejaVu changes; it allows use, copying and redistribution with the
+  font (including embedded in software) provided the licence text travels with it
+  (`app/assets/fonts/DEJAVU-LICENSE.txt`) and the font is not sold on its own.
+- `artwork_images.protected_at` (and `application_works.protected_at`) records that the stored
+  objects carry the mark, so nothing is ever marked twice.
+
+### Rollout order (do not skip or reorder)
+
+**Step 1. Private backup (before anything is changed).** Everything in the public store today is
+copied to a PRIVATE place that is not served publicly. Recommended: a separate **private R2 or S3
+bucket** (no public domain, no `r2.dev` access), because it is cheap, keeps the same keys, and a
+folder on one laptop is a single point of failure. A local folder outside the repository works for
+a first copy.
+
+```
+# 1a. dry run: counts only, downloads and writes nothing
+python scripts/backup_images.py --source r2 --to-s3 --dry-run
+# 1b. real run (re-runnable; continues where it stopped)
+python scripts/backup_images.py --source r2 --to-s3
+```
+Inputs: `DATABASE_URL` and the normal storage variables (to read the rows and the public URLs),
+`ENVIRONMENT` (only that prefix is backed up), and either `--to-dir <folder>` (refused inside the
+repository) or `--to-s3` with `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`,
+`BACKUP_S3_SECRET_ACCESS_KEY` and optionally `BACKUP_S3_ENDPOINT_URL`, `BACKUP_S3_REGION`,
+`BACKUP_S3_PREFIX` (default `image-backup`). These are only for the script; never set them on the
+web service. The script refuses a backup bucket that is the public bucket. Output: every full-size
+and preview object at `<target>/<same storage key>` plus `_manifest.json` (key, bytes, sha256),
+and a report: images, objects expected, copied, already present, bytes, skipped (external URLs
+are not ours), errors, and `VERIFIED: n of n objects are in the backup.` Safety: it only reads the
+source, has no delete code at all, writes without any ACL, checks every object's size after
+writing and exits non-zero while anything is missing. The owner must see `VERIFIED` before step 4.
+Not covered: draft application photos that are not yet attached to an artwork, and artist avatars.
+
+**Restore (if ever needed):** copy the objects back from the backup to the public bucket under
+the same key (`aws s3 cp --recursive s3://<private>/image-backup/ s3://<public>/` with the
+right endpoint, or copy the folder), then point the rows back at them: step 4's log
+(`reprocess-log.jsonl`, one JSON line per changed image with old and new keys and URLs) has the
+old values for each `artwork_images` row; set `url`, `preview_url`, `storage_key`,
+`preview_storage_key` back and clear `protected_at`. Restoring is manual by design; the old keys
+exist in the backup even if the old public objects were deleted.
+
+**Step 2 and 3 (code, ships with this change):** the 1600px cap and the watermark apply to every
+upload from the deploy onwards. Existing images are unchanged until step 4.
+
+**Step 4. Re-process existing images. NOT RUN until the owner says so.**
+```
+# dry run (the default): reports counts and a sample of 3 before/after sizes; changes nothing
+python scripts/reprocess_images.py --source r2 --backup-dir <the backup> 
+# apply (needs both the flag and the environment variable)
+ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source r2 --backup-dir <the backup> --confirm
+# later, when happy, remove the old unmarked public objects
+ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source r2 --backup-dir <the backup> --confirm --delete-old
+```
+For each image still without `protected_at`: the full and preview objects must be in the backup
+with the identical size, otherwise the image is reported BLOCKED and untouched. It then builds the
+1600px watermarked full image and the watermarked preview from the stored 2400px full image,
+writes them under NEW random keys (`<env>/artworks/<random>.webp`, same rule as uploads, so
+immutable CDN caches cannot serve the old file under the new URL), and only then updates the row
+(`url`, `preview_url`, both keys, `width_px`/`height_px`, `protected_at`), the artwork's
+`primary_image_url` and any `application_works` row sharing the objects, one commit per image.
+`--limit N` does a small first batch. Re-running skips finished images. The old public objects
+stay (still reachable by their old URL) until you run with `--delete-old`; do that only after
+checking a few artworks on the site. Cloudinary and CDN caches can keep serving the old files for
+a while after deletion. Quality note: the new files are re-encoded from the stored 2400px WebP,
+so they lose a little more detail than a fresh upload would; originals are in the backup.
+
+### Hotlink and bucket settings the owner must do (we cannot change the consoles)
+
+Cloudinary (only if Cloudinary is used; the console labels may differ, verify in the console):
+1. Settings > Security > **Strict transformations**: on, so only transformations we allow can be
+   requested.
+2. Settings > Security > **Restricted media types**: tick "Resource list" (and leave "Original"
+   restricted if the option exists) so assets cannot be listed or fetched as originals by anyone.
+3. Never upload originals to Cloudinary; the app only uploads the processed 1600px and 800px files.
+4. A referrer allow-list is not a Cloudinary feature on the free tiers; put the host behind
+   Cloudflare with the rule described below, or accept that hotlinking is possible and rely on
+   the watermark.
+
+Cloudflare R2 (the current provider):
+1. R2 > the bucket > Settings: leave **Public Development URL (r2.dev) disabled**; serve only
+   through the custom domain used in `R2_PUBLIC_BASE_URL`.
+2. Cloudflare dashboard for that domain > Security > WAF > Custom rules: a rule that blocks (or
+   challenges) requests to the images host when the `Referer` header is present and is NOT
+   `canvico.com` or `www.canvico.com` (allow empty Referer so direct opens and link previews
+   keep working). Alternative: Rules > Hotlink Protection (toggle on, free plans included).
+3. Bucket listing: R2 does not list publicly; make sure no API token with "list" permission is
+   shared and that the S3 API credentials are only on the backend.
+4. Never expose an "original" object: the backend never uploads one, so keep it that way.
+5. Create the private backup bucket (step 1) WITHOUT a custom domain and without public access,
+   and give its token Object Read and Write on that bucket only.
+
+Generic S3: block all public access on the backup bucket; on the image bucket allow public `GET`
+of objects only (no `ListBucket`), and add a bucket policy condition on `aws:Referer` for
+`https://canvico.com/*` and `https://www.canvico.com/*` if hotlink blocking is wanted (referrer
+checks are advisory, not security).
+
+A referrer allow-list stops casual hotlinking only; anyone can forge a header. It is a deterrent,
+like the rest of this section.
+
 ## Not verified against real services
 
-The Cloudinary calls, the R2/S3 calls and the migration have been exercised with fakes only. Do
+The Cloudinary calls, the R2/S3 calls, the migration, the backup and the re-process have been exercised with fakes only (in-memory stores, a temp folder, SQLite). The Cloudinary console wording above is from memory and may differ. Do
 the first real run on staging, with a dry run first.

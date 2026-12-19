@@ -16,10 +16,12 @@ import asyncio
 import logging
 import secrets
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
 from app.services import image_processing
@@ -131,6 +133,18 @@ def _sync_primary_url(artwork: Artwork, images: list[ArtworkImage]) -> None:
     artwork.primary_image_url = primary.url if primary else None
 
 
+async def _artist_name(db: AsyncSession, artwork_id: uuid.UUID) -> str:
+    """Name for the watermark. Never None: an unknown artist still gets a (generic) mark."""
+    name = (
+        await db.execute(
+            select(ArtistProfile.display_name)
+            .join(Artwork, Artwork.artist_id == ArtistProfile.id)
+            .where(Artwork.id == artwork_id)
+        )
+    ).scalar_one_or_none()
+    return name or ""
+
+
 async def add_image(
     db: AsyncSession,
     storage: ImageStorage,
@@ -144,7 +158,8 @@ async def add_image(
 
     # Decode, validate and re-encode before touching the DB lock or storage. CPU-bound, so it
     # runs in a worker thread. Raises InvalidImageError / ImageTooLargeError.
-    processed = await asyncio.to_thread(image_processing.process_image, data)
+    artist_name = await _artist_name(db, artwork_id)
+    processed = await asyncio.to_thread(image_processing.process_image, data, artist_name)
 
     alt = (alt_text or "").strip()[:MAX_ALT_TEXT_LENGTH] or None
 
@@ -178,6 +193,7 @@ async def add_image(
             is_primary=not existing,
             width_px=processed.width,
             height_px=processed.height,
+            protected_at=datetime.now(timezone.utc),
         )
         db.add(image)
         if image.is_primary:

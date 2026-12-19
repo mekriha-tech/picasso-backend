@@ -60,6 +60,12 @@ class StudioOverviewOut(BaseModel):
     by_status: StudioStatusCounts
     by_listing_type: StudioListingTypeCounts
     recent: list[StudioArtworkCard]
+    # Licence statement ("These works are my own and I give Canvico permission to display and
+    # promote them."): show the checkbox while `licence_accepted` is false.
+    licence_accepted: bool = False
+    licence_accepted_at: datetime | None = None
+    licence_terms_version: str | None = None
+    licence_current_terms_version: str = ""
 
 
 class StudioArtworkWrite(BaseModel):

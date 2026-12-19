@@ -594,12 +594,33 @@ Full artwork (`StudioArtworkOut`; money and centimetres are strings or null):
 `primary_preview_url` (on the card, and so on the full artwork too) is the primary image's 800px
 preview; see "Artwork card shape" under Public catalogue.
 
+#### Licence acceptance (issue #108)
+
+The artist confirms once: "These works are my own and I give Canvico permission to display and
+promote them." Where: the optional boolean `licence_accepted` in the body of
+`POST /me/artist-application/submit` and `POST /studio/artworks/{id}/submit`. Not asked on artwork
+create, image upload, bulk import or the admin API (those only make drafts; an admin cannot
+attest for an artist). It must be a JSON boolean (a string or number is `422`). The server stores
+the time and the terms version (`licence_accepted_at`, `licence_terms_version`) on the application,
+copied to the artist profile on approval; admins see it read-only on the artist edit page.
+
+Enforcement is a server switch (`LICENCE_ACCEPTANCE_REQUIRED`, off by default). Off: a tick is
+recorded when sent and never demanded. On: a submit without a tick answers `422` with the fixed
+copy above unless the artist already accepted the current terms version. Once accepted, later
+submits need nothing (sending `true` again does not overwrite the date). A new terms version
+(`licence_current_terms_version` changes) asks again.
+
 #### Overview and list
 
 - `GET /api/v1/studio/overview` -> `200`
   `{"total": 6, "by_status": {"draft": 5, "pending_review": 0, "published": 1, "reserved": 0,
   "sold": 0, "unlisted": 0, "removed": 0}, "by_listing_type": {"sale": 1, "auction": 0, "display": 5}, "recent": [card, ...]}`.
   `recent` is the 5 newest. Soft-deleted artworks are never counted.
+  It also carries the artist's licence state (issue #108; additive): `licence_accepted` (bool, true
+  when they accepted the CURRENT terms version), `licence_accepted_at` (ISO 8601 UTC or `null`),
+  `licence_terms_version` (the version they accepted, or `null`) and
+  `licence_current_terms_version` (a date string such as `"2026-12-19"`). Show the licence checkbox
+  while `licence_accepted` is `false`. See "Licence acceptance" below.
 - `GET /api/v1/studio/artworks?listing_type=&limit=&cursor=` -> `200`
   `{"items": [card, ...], "next_cursor": "..." | null}`. Newest first, every status except
   soft-deleted. `listing_type` is `sale`, `auction` or `display`; `limit` 1 to 100 (default 24).
@@ -653,6 +674,10 @@ All answer `200` with the full artwork. `404` as for every artwork route; a `rem
 the `409` above.
 
 - `POST /api/v1/studio/artworks/{id}/submit` - `draft` -> `pending_review`; clears `review_note`.
+  Optional JSON body `{"licence_accepted": true}` (see "Licence acceptance"; sending no body still
+  works). `422` `{"detail": {"licence_accepted": ["Confirm that these works are your own and that
+  you give Canvico permission to display and promote them."]}}` when the server requires the
+  licence and the artist has not accepted the current terms version.
   `409`: `Artwork needs a title, year, and medium before it can be published.`,
   `Artwork needs at least one image before it can be published.`,
   `This artwork is already waiting for review.`, or
@@ -715,6 +740,7 @@ works.
     "location": null, "primary_medium": null,
     "years_practising": 5, "website_url": null, "instagram": null, "statement": null,
     "submitted_at": null, "reviewed_at": null, "rejection_reason": null,
+    "licence_accepted_at": null, "licence_terms_version": null,
     "works": [
       { "slot_index": 0, "title": "string", "year": 2024, "medium": "string",
         "dimensions": "string", "image_url": "https://...", "preview_url": "https://..." }
@@ -723,7 +749,7 @@ works.
   ```
 - `404` → `{"detail": "No application yet"}`
 
-`image_url` is always the final, renderable URL (an uploaded photo's 2400px WebP, or the external
+`image_url` is always the final, renderable URL (an uploaded photo's 1600px WebP, or the external
 link the applicant gave). `preview_url` is the 800px WebP for uploaded photos and `null` for an
 external link. After a rejection, an uploaded photo's files are deleted and its `image_url` becomes
 `""` (only visible to admins; the applicant no longer sees a rejected application).
@@ -823,7 +849,8 @@ rejects the application, and are never deleted while an artwork still uses them.
 #### `POST /api/v1/me/artist-application/submit`
 
 Submits the open application for admin review. Works are optional (0 to 2); `full_name` and
-`phone` must be present.
+`phone` must be present. Optional JSON body `{"licence_accepted": true}` (omit the body entirely
+if not ticked; see "Licence acceptance").
 - `200` → `ArtistApplicationOut` with `status: "submitted"`
 - `404` → `{"detail": "No application yet"}`
 - `409` → `{"detail": "This application has already been submitted."}`
@@ -834,6 +861,9 @@ Submits the open application for admin review. Works are optional (0 to 2); `ful
       "phone": ["Tell us your phone number."]
   } }
   ```
+  When the server requires the licence and the box was not ticked, the same shape carries
+  `"licence_accepted": ["Confirm that these works are your own and that you give Canvico permission
+  to display and promote them."]` (together with any other errors).
   A work created by upload but never given a title returns `"works": ["Give each work a title."]`.
   Two whole-application (not field-specific) errors use the `non_field_errors` key instead of a
   field name:

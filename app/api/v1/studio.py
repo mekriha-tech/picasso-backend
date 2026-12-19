@@ -8,6 +8,7 @@ from app.api.deps import ApprovedArtist, require_approved_artist
 from app.api.v1.admin_images import STORAGE_NOT_CONFIGURED, to_http_error
 from app.db.session import get_db
 from app.models.artwork import ListingType
+from app.schemas.artist_application import LicenceAcceptanceIn
 from app.schemas.artwork import ArtworkImageOut, ImageOrderUpdate
 from app.schemas.studio import (
     StudioArtworkOut,
@@ -148,12 +149,15 @@ async def delete_my_artwork(
 @router.post("/studio/artworks/{artwork_id}/submit", response_model=StudioArtworkOut)
 async def submit_my_artwork(
     artwork_id: uuid.UUID,
+    payload: LicenceAcceptanceIn | None = None,
     artist: ApprovedArtist = Depends(require_approved_artist),
     db: AsyncSession = Depends(get_db),
 ):
-    """Send a draft to the admin review queue."""
+    """Send a draft to the admin review queue. Optional body `{"licence_accepted": true}`."""
     try:
-        artwork = await studio.submit_own_artwork(db, artist.profile.id, artwork_id)
+        artwork = await studio.submit_own_artwork(
+            db, artist.profile.id, artwork_id, bool(payload and payload.licence_accepted)
+        )
     except _ERRORS as exc:
         raise _http_error(exc)
     return await studio.detail_view(db, artwork)
