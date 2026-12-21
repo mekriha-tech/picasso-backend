@@ -105,6 +105,22 @@
           <div class="card">
             <img src="{{ image.preview_url or image.url }}" alt="{{ image.alt_text or artwork.title }}">
             <div>#{{ loop.index }} {% if image.is_primary %}<span class="badge">primary</span>{% endif %}</div>
+            <ul class="image-links">
+              <li>
+                <a href="{{ image.url }}" target="_blank" rel="noopener noreferrer">Full size</a>
+                {% if image.width_px and image.height_px %}<small>{{ image.width_px }} x {{ image.height_px }} px</small>{% endif %}
+              </li>
+              {% if image.preview_url %}
+                <li>
+                  <a href="{{ image.preview_url }}" target="_blank" rel="noopener noreferrer">Preview</a>
+                  <small>800 px long edge</small>
+                </li>
+              {% endif %}
+              <li>
+                {% if image.protected_at %}<span class="badge">protected</span>
+                {% else %}<span class="badge">not yet protected</span>{% endif %}
+              </li>
+            </ul>
             {% if not loop.first %}
               <form class="inline" method="post" action="/admin/artworks/{{ artwork.id }}/images/{{ image.id }}/move">
                 {{ csrf_field(request) }}<input type="hidden" name="direction" value="up"><button type="submit">&larr; Earlier</button>

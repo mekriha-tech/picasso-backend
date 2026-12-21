@@ -141,7 +141,7 @@ def test_upload_many_thumbnails_reorder_primary_delete(panel):
     assert r.status_code == 303 and "Uploaded%203%20images." in location(r)
     page = panel.c.get(f"/admin/artworks/{aid}/edit").text
     assert page.count('<div class="card">') == 3
-    assert page.count("cdn.example.test/staging/artworks/") == 3  # preview thumbnails
+    assert len(re.findall(r'<img src="https://cdn\.example\.test/staging/artworks/', page)) == 3  # preview thumbnails
 
     def ids():
         return re.findall(r"/images/([0-9a-f-]{36})/delete", panel.c.get(f"/admin/artworks/{aid}/edit").text)
@@ -237,3 +237,58 @@ def test_sold_artwork_price_and_listing_type_locked(panel, harness):
     )
     assert r.status_code == 422 and "Sold artworks can&#39;t change listing type or price." in r.text
     assert panel.post(f"/admin/artworks/{aid}/edit", panel.form(title="Renamed")).status_code == 303
+
+
+def _seed_images(panel, aid, *rows):
+    from app.models.artwork_image import ArtworkImage
+
+    async def go():
+        async with panel.h.session() as s:
+            for i, row in enumerate(rows):
+                s.add(ArtworkImage(artwork_id=aid, sort_order=i, is_primary=(i == 0), **row))
+            await s.commit()
+
+    panel.h.run(go())
+
+
+def _cards(page):
+    return page.split('<div class="card">')[1:]
+
+
+def test_image_cards_show_labelled_full_and_preview_links_with_protection_badge(panel):
+    from datetime import datetime, timezone
+
+    aid = panel.create()
+    _seed_images(
+        panel, aid,
+        dict(url="https://img.test/full-a.jpg", preview_url="https://img.test/prev-a.jpg",
+             storage_provider="cloudinary", width_px=1002, height_px=1600,
+             protected_at=datetime(2026, 12, 1, tzinfo=timezone.utc)),
+        dict(url="https://img.test/full-b.jpg", preview_url="https://img.test/prev-b.jpg",
+             storage_provider="cloudinary", width_px=2400, height_px=1500, protected_at=None),
+    )
+    a, b = _cards(panel.c.get(f"/admin/artworks/{aid}/edit").text)
+    assert re.search(r'<a href="https://img\.test/full-a\.jpg"[^>]*target="_blank"[^>]*>\s*Full size', a)
+    assert re.search(r'<a href="https://img\.test/prev-a\.jpg"[^>]*target="_blank"[^>]*>\s*Preview', a)
+    assert "noopener" in a
+    assert "1002 x 1600 px" in a and "800 px long edge" in a
+    assert "not yet protected" not in a and "protected" in a
+    assert "not yet protected" in b and "2400 x 1500 px" in b
+
+
+def test_image_without_preview_shows_only_full_link(panel):
+    aid = panel.create()
+    _seed_images(panel, aid, dict(url="https://img.test/only.jpg", preview_url=None))
+    (card,) = _cards(panel.c.get(f"/admin/artworks/{aid}/edit").text)
+    assert "Full size" in card and "https://img.test/only.jpg" in card
+    assert "Preview" not in card and "long edge" not in card
+
+
+def test_external_url_image_still_renders_and_urls_are_escaped(panel):
+    aid = panel.create()
+    _seed_images(panel, aid, dict(url='https://ext.test/a.jpg?x="><script>alert(1)</script>',
+                                  storage_provider=None))
+    page = panel.c.get(f"/admin/artworks/{aid}/edit").text
+    (card,) = _cards(page)
+    assert "Full size" in card and "not yet protected" in card
+    assert "<script>alert(1)" not in page
