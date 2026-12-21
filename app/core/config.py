@@ -97,6 +97,12 @@ class Settings(BaseSettings):
     # having accepted the current terms version answers 422.
     LICENCE_ACCEPTANCE_REQUIRED: bool = False
 
+    # Secret for the invisible watermark (issue #111). The patterns hidden in the pixels are derived
+    # from it, so anyone holding it could compute and strip the marks, and losing it makes the
+    # marks on already-published images unreadable: keep it private AND backed up, and never rotate
+    # it. Unset: a key derived from SECRET_KEY is used (verification tries both keys).
+    FORENSIC_MARK_KEY: str | None = None
+
     # Refresh-token cookie must be Secure everywhere except local dev (PRD §3.9)
     @computed_field
     @property

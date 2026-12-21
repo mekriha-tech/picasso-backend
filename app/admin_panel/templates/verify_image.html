@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Check an image{% endblock %}
+{% block body %}
+  <nav>
+    <a href="/admin/applications">Applications</a><a href="/admin/artworks">Artworks</a><a href="/admin/reviews">Reviews</a><a href="/admin/artists">Artists</a><a href="/admin/exhibitions">Galleries</a><a href="/admin/users">Users</a><a href="/admin/notifications">Send notification</a><a href="/admin/verify-image">Check an image</a>{{ orders_link(request) }}{{ questions_link(request) }}{{ quotes_link(request) }}
+    <form class="inline" method="post" action="/admin/logout">{{ csrf_field(request) }}<button type="submit">Log out</button></form>
+  </nav>
+  <h1>Check an image</h1>
+  <p>Upload an image you found elsewhere. This reads the hidden Canvico mark (if it survived) and compares
+    the picture with every image we hold. Nothing is changed or stored, and only you can see this page.
+    JPEG, PNG or WebP, up to 15 MB. A check normally takes a second or two, rarely up to ten.</p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form id="verify-form" method="post" enctype="multipart/form-data" action="/admin/verify-image">
+    {{ csrf_field(request) }}
+    <p><input type="file" name="file" accept="image/jpeg,image/png,image/webp" required></p>
+    <p>
+      <button type="submit" name="output" value="html">Check</button>
+      <button type="submit" name="output" value="json">Check and download evidence (JSON, signed)</button>
+      <button type="submit" name="output" value="text">Check and download evidence (text)</button>
+    </p>
+  </form>
+
+  {% if report %}
+    {% set m = report.invisible_mark %}
+    <h2>Result</h2>
+    <p class="{{ 'notice' if report.level == 'proof' else '' }}"><strong>{{ report.conclusion }}</strong></p>
+    <table>
+      <tr><th>Suspect file</th><td>{{ report.suspect_file.format }}, {{ report.suspect_file.width }} x {{ report.suspect_file.height }} px,
+        {{ report.suspect_file.bytes }} bytes<br><code>sha256 {{ report.suspect_file.sha256 }}</code></td></tr>
+      <tr><th>Hidden mark</th><td>
+        {% if m.detected %}Read. Id <code>{{ m.mark_id }}</code>, in our registry: <strong>{{ "yes" if m.registered else "NO" }}</strong>.
+          Sync score {{ m.sync_score }}, corrected bytes {{ m.corrected_bytes }}, bit agreement {{ m.bit_agreement }}.
+        {% else %}Not read.{% endif %}
+        <br>{{ m.note }}</td></tr>
+    </table>
+    {% if report.registered_origin %}
+      {% set o = report.registered_origin %}
+      <h3>Registered origin (from the hidden mark)</h3>
+      <table>
+        <tr><th>Artwork</th><td>{{ o.artwork_title or "(unknown or deleted)" }} <code>{{ o.artwork_id }}</code></td></tr>
+        <tr><th>Artist</th><td>{{ o.artist_name or "(unknown)" }} <code>{{ o.artist_profile_id }}</code></td></tr>
+        <tr><th>Recorded</th><td>{{ o.recorded_at }} ({{ o.recorded_by }}); artwork created {{ o.artwork_created_at }}<br>{{ o.upload_date_note }}</td></tr>
+      </table>
+    {% endif %}
+    {% if report.similar_pictures %}
+      <h3>Similar pictures in our registry (hint only)</h3>
+      <table>
+        <tr><th>Difference</th><th>Artwork</th><th>Artist</th><th>Recorded</th></tr>
+        {% for s in report.similar_pictures %}
+          <tr>
+            <td>{{ s.hamming_distance }} of 64 bits ({{ s.assessment }}; suspect {{ s.suspect_orientation }})</td>
+            <td>{{ s.artwork_title or "(unknown or deleted)" }}</td>
+            <td>{{ s.artist_name or "(unknown)" }}</td>
+            <td>{{ s.recorded_at }} ({{ s.recorded_by }})</td>
+          </tr>
+        {% endfor %}
+      </table>
+    {% endif %}
+    <h3>Limits</h3>
+    <ul>{% for l in report.limits %}<li>{{ l }}</li>{% endfor %}</ul>
+    <p>To attach evidence to a takedown request, choose "Check and download evidence" above with the same file.</p>
+  {% endif %}
+{% endblock %}

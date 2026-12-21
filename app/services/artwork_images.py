@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
-from app.services import image_processing
+from app.services import fingerprints, image_processing
 from app.services.artworks import PUBLIC_ARTWORK_STATUSES, has_been_published
 from app.services.storage import (
     ImageStorage,
@@ -182,6 +182,7 @@ async def add_image(
         uploaded.append(preview_key)
 
         image = ArtworkImage(
+            id=uuid.uuid4(),
             artwork_id=artwork.id,
             url=full_url,
             preview_url=preview_url,
@@ -196,6 +197,10 @@ async def add_image(
             protected_at=datetime.now(timezone.utc),
         )
         db.add(image)
+        fingerprints.add_fingerprints(
+            db, mark_id=processed.mark_id, phash=processed.phash, artwork_image_id=image.id,
+            artwork_id=artwork.id, artist_profile_id=artwork.artist_id,
+        )
         if image.is_primary:
             artwork.primary_image_url = image.url
         await db.commit()

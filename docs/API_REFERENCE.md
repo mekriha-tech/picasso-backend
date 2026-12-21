@@ -1244,6 +1244,25 @@ from the JSON API above:
       redirects with `This message was already sent. Nothing was sent again.`
   - **CSRF:** every POST form in the panel (except login) carries a `csrf_token` hidden field tied
     to the session cookie; a missing or wrong token gets `403`.
+  - **`GET /admin/verify-image`, `POST /admin/verify-image` (issue #111, "Check an image").**
+    Admin session only (an unauthenticated or non-admin request is redirected to `/admin/login`);
+    deliberately NOT in the JSON API or `openapi.json`, and no public, Bearer or API-key route
+    reveals, checks or looks up the hidden mark or the fingerprint registry. The POST takes a
+    multipart form: `csrf_token`, `file` (JPEG, PNG or WebP, up to 15 MB, 40 MP, validated like an
+    upload) and `output` (`html` default, `json`, `text`). `html` shows the result;
+    `json` and `text` download an evidence file (`Content-Disposition: attachment`, `Cache-Control:
+    no-store`); the JSON carries an HMAC-SHA256 signature so later edits are detectable
+    (`python scripts/verify_image.py --check-evidence <file>`). The suspect file is never stored or
+    logged (only its sha256 and the admin id are). Statuses: `200`; `403` bad or missing CSRF;
+    `411` no Content-Length; `413` larger than 15 MB (`Image is too large. The maximum size is 15
+    MB.`); `422` no file, or not a valid image (`That file is not a valid JPEG, PNG or WebP
+    image.` / `Image dimensions are too large. The maximum is 40 megapixels.`); `429` more than 10
+    checks in 10 minutes for this admin (`Too many checks in a short time. Wait a few minutes and
+    try again.`) or another check is still running (`Another check is still running. Try again in
+    a moment.`). A check normally takes under a second and at most about ten seconds.
+  - No other JSON or HTML response changed. Uploads and re-processing now also add the invisible
+    mark and write `image_fingerprints` rows internally; nothing about that appears in any
+    response.
 
 ---
 

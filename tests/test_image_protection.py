@@ -46,8 +46,10 @@ def test_small_image_is_never_upscaled():
 
 def test_full_is_watermarked_everywhere_and_preview_only_in_a_corner():
     src = make_image_bytes("PNG", size=(1200, 900), color=(120, 120, 120))
-    plain = ip.process_image(src)
-    marked = ip.process_image(src, "Ana Rao")
+    # same invisible mark id in both, so only the visible watermark differs (issue #111)
+    same_mark = b"\x01" * 6
+    plain = ip.process_image(src, mark_id=same_mark)
+    marked = ip.process_image(src, "Ana Rao", mark_id=same_mark)
 
     diff = diff_map(plain.full, marked.full)
     w, h = diff.size

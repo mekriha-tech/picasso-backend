@@ -232,7 +232,169 @@ checks are advisory, not security).
 A referrer allow-list stops casual hotlinking only; anyone can forge a header. It is a deterrent,
 like the rest of this section.
 
+## Invisible watermark and fingerprint registry (issue #111)
+
+The visible watermark and the copyright tag (above) do not survive a determined "Save as"/edit:
+the tag is only metadata, and the visible mark can be cropped or painted over. So every protected
+image (new uploads and re-processed images; not avatars) also carries:
+
+1. **An invisible mark in the pixels** (`app/services/forensic_mark.py`), in both the full image
+   and the preview. It is an opaque payload only: a version byte and a random 48-bit id, with
+   Reed-Solomon error correction (13 bytes, repairs 3 wrong bytes). No artist name, no email, no
+   buyer, nothing readable. The id means something only through our database: the
+   `image_fingerprints` row that holds it points at the artwork image.
+2. **A perceptual hash** (64-bit pHash, `app/services/perceptual_hash.py`) of the stored full
+   image, kept in the same table. It still matches after resizing and re-saving, and is the way to
+   find a copy whose mark was destroyed. It is a hint to compare by eye, never proof.
+
+**Admin only, by design.** The mark can be read and the registry searched only with
+`scripts/verify_image.py` (needs the database and the key, so only whoever runs the server) and the
+admin page **Check an image** (`/admin/verify-image`, admin session, CSRF, 10 checks per 10 minutes
+per admin, one at a time, 15 MB / 40 MP like an upload, nothing stored, the image bytes are never
+logged). No public or JSON-API route can read, test or look up a mark; do not add one, because it
+would let anyone probe what survives and learn to strip it.
+
+### How the mark works (and its secret)
+
+The mark is a pattern of tiny brightness changes (about 2 grey levels, weaker on flat areas where
+it would show, stronger on texture), repeated every 127 pixels and added equally to R, G and B (no
+colour change). Each of the 104 payload bits and one sync pattern has its own band-limited pattern
+(wavelengths of about 5 to 20 px), derived from a **secret key** with SHAKE-256. Reading it
+"folds" the image onto one 127px tile, which averages the artwork away and keeps the mark; crops
+only shift the tile (found with the sync pattern), resizing is found from the repeat distance and
+refined, and mirrored copies are tried too. Unreliable bits are repaired by trying flips of the
+weakest ones, always checked against the error-correcting code.
+
+- **Key: `FORENSIC_MARK_KEY`** (Railway variable). Set it once, before the first re-process run,
+  keep a copy in the password manager, never rotate it: marks already published can only be read
+  with the key that made them. If unset, a key derived from `SECRET_KEY` is used, and verification
+  tries both keys, so setting the dedicated key later does not orphan earlier images. Anyone with
+  the key can strip marks. Never commit it (see issue 115 for the decision).
+- The pattern generation is our own code (SHAKE-256, Gram-Schmidt), not a numpy random
+  generator, so a numpy upgrade cannot change what is already published. A test pins it.
+- Dependency added: **numpy 2.1.3** (BSD-3-Clause), pinned in `requirements.txt`. Everything else
+  (Reed-Solomon, hash, detector) is our own small code; no watermarking library is used.
+
+### What it survives and what it does not (measured)
+
+Test set: 2 photographs (scikit-learn sample photos enlarged to 1600px) and 2 synthetic painted
+textures, each processed by `process_image` (so: visible watermark, WebP q85 / q80), then edited,
+then read. Counts are "mark id read correctly / 4 images". Real artworks have not been tested
+(none are available here); expect similar but not identical numbers, and look at issue 115.
+
+| Edit applied to the stored file | full image (1600px) | preview (800px) |
+| --- | --- | --- |
+| Re-save JPEG quality 90 / 80 / 70 | 4/4 each | 4/4 each |
+| Re-save JPEG quality 50 / 30 | 4/4 / 4/4 | 4/4 / 4/4 |
+| Re-save WebP quality 70 / 40 | 4/4 / 4/4 | 3/4 / 2/4 |
+| Re-save PNG | 4/4 | 4/4 |
+| Resize to 90% / 75% / 62.5% | 3/4 / 4/4 / 4/4 | 4/4 each |
+| Resize to 50% | 4/4 | 2/4 |
+| Resize to 40% | 4/4 | 0/4 |
+| Resize to 30% | 0/4 | 0/4 |
+| Resize 50% then JPEG q70 | 4/4 | 1/4 |
+| Resize 75% then JPEG q70 | 4/4 | 4/4 |
+| Enlarge 125% / 200% | 3/4 / 2/4 | 4/4 / 3/4 |
+| Crop to 90% / 75% / 50% of the picture | 4/4 each | 4/4 / 3/4 / 2/4 |
+| Crop to 33% | 2/4 | 0/4 |
+| Crop 75% then JPEG q70 | 4/4 | 3/4 |
+| Crop 60%, resize 75%, WebP q80 | 3/4 | 0/4 |
+| Screenshot-style copy (crop 85%, scale 70%, PNG) | 4/4 | 4/4 |
+| Brightness +15% and contrast +10% / grayscale | 4/4 / 4/4 | 4/4 / 4/4 |
+| Blur radius 1 / 2 | 4/4 / 4/4 | 4/4 / 2/4 |
+| Added noise sigma 4 / 8 | 4/4 / 4/4 | 4/4 / 4/4 |
+| Mirrored | 4/4 | 4/4 |
+| **Not survived:** rotation by 1 degree or 90 degrees, stretching one axis only | 0/4 | 0/4 |
+
+Reading the table: the supported promise (JPEG/PNG/WebP re-save at quality 70 and up, resize to
+50-100%, light crops) holds on the 1600px full image in all 4 test images except one miss at
+exactly 90% (3/4) in this run. The 800px preview is a smaller picture with a quarter of the
+signal: it survives re-saves and screenshots but not a further halving. The mark is lost to rotation, one-axis
+stretching, enlarging well beyond 125%, very small crops (under about a third of the picture, or
+under about 256px on a side, which is also the smallest image that can be read at all), shrinking
+below about 40%, and to a deliberate attack (averaging many images, re-painting, AI upscaling or
+re-synthesis, strong noise or blur). Screenshots of the site at a smaller scale often keep it, but
+that is not guaranteed. **A missing mark proves nothing; only a found, registered mark is proof.**
+The perceptual hash is the second line: it matches resized and re-saved copies (distance 0 to 2 of
+64 bits for resize to 50 or 75%, JPEG q70, WebP q70; 10 for an 8% crop, which reads "possible"; 22 for a
+20% crop and 28 for a 40% crop, which read "no match"), and unrelated pictures differ by about 32. It
+is weak against crops, which is what the invisible mark is for.
+
+False positives: 43 unmarked images (24 synthetic textures, photographs at several sizes, JPEG
+copies, a crop, random noise, a flat colour) were read; none produced a mark. A mark is only
+reported when the error-correcting code checks out, and the admin result additionally says whether
+the id exists in our registry (a decoded id that is not registered is shown as "do not rely on it").
+
+### Visible quality and cost (measured)
+
+Against the same image without the invisible mark (visible watermark and WebP q85 included), full
+1600px, 4 test images: PSNR 36.6 to 40.4 dB, SSIM 0.95 to 0.97, mean change 1.5 to 2.5 grey levels,
+files 4 to 14% larger (the added texture costs bytes). Before WebP encoding the mark alone is
+about 41 dB. Whether that is invisible on real artwork, especially flat colour fields, needs the
+owner's eyes on staging (strength: `BIT_AMPLITUDE` in `forensic_mark.py`, one constant).
+Peak process memory of `process_image` (measured as peak working set, one image at a time):
+1600x1066 input 89 MB without the mark, 95 MB with it; 3000x2000 118 vs 119 MB; 6000x4000 283 vs
+283 MB. The mark is added in bands of 64 rows, so it holds about one extra copy of the pixels;
+the decode of a large upload dominates, as before. A check in the admin tool uses about 50 MB
+above the process baseline for a 1600px image and about 210 MB for a 24 megapixel one (decode
+dominated), takes 0.2 to 0.5 seconds for most images and up to about 8 seconds for a picture with strong
+repeating texture (measured on tiled test images; it tries every repeat distance it finds), and runs one at a time.
+Embedding takes about 0.1 seconds per 1600px image.
+
+### Verify an image (owner)
+
+1. Admin panel > **Check an image** > choose the suspect file > **Check**. Or on a machine with the
+   production `DATABASE_URL` and the same `FORENSIC_MARK_KEY`/`SECRET_KEY`:
+   `python scripts/verify_image.py suspect.jpg` (also takes an https URL; it refuses private
+   addresses). The script only reads: nothing is written, uploaded or changed.
+2. The answer is one of: **PROOF OF ORIGIN** (the hidden mark was read and its id is registered:
+   it names the artwork, artist and when it was recorded), **SIMILAR PICTURE** (no mark, but the
+   picture matches a registered one: compare by eye), **POSSIBLE SIMILARITY** (weak) or **NOTHING
+   FOUND** (which does not prove the image is not ours).
+3. For a takedown request use **Check and download evidence** (JSON, signed, or text) or
+   `python scripts/verify_image.py suspect.jpg --evidence-json e.json --evidence-text e.txt`. The file has
+   the suspect file's sha256, size and format, the mark id and how clean the read was, the
+   registered artwork/artist/dates, the similar pictures, the limits, and an HMAC-SHA256 signature.
+   `python scripts/verify_image.py --check-evidence e.json` tells you if it was edited afterwards.
+   Keep the downloaded suspect file itself, untouched, next to the evidence (the sha256 ties them
+   together), and a dated screenshot of the page where you found it. The evidence names the artist:
+   share it only with the host's takedown process and your lawyer. The signature can only be
+   checked with the server key, so it is tamper evidence for you, not something a third party can
+   verify; the proof a third party can follow is the mark id, which you can re-read on request.
+   (The takedown process itself and the legal wording are owner-side; this section is only the
+   technical part.)
+4. "Upload date" in the result is exact only for rows marked `upload`. Rows marked `backfill`
+   were computed later from a stored file, so the real upload date is no later than the artwork's
+   "created" date shown beside it.
+
+### The registry and existing images
+
+- Table `image_fingerprints` (migration `c8e2a5d7f1b3`, additive): one row per image per
+  algorithm: `mark-v1` (the 12-hex-character id in the pixels) and `phash64-v1` (16 hex
+  characters), with `source` (`upload`, `reprocess`, `backfill`). Rows are written in the same
+  transaction as the image; a failed upload leaves none. They are kept when the image, artwork or
+  artist is deleted (ids only; issue 115), so a takedown can still name the artist.
+- Application photos get their rows when uploaded and are linked to the artwork image on approval.
+- **Re-process (step 4) now also adds the invisible mark and records mark id and hash.** The guards
+  are unchanged: verified backup first, dry run by default, `--confirm`, `ALLOW_REPROCESS=1`; a dry
+  run records nothing.
+- **Fingerprint-only backfill** (records the perceptual hash of what is stored today, changes no
+  stored file and no image row; the old unmarked files get no mark, so only the hash is
+  recorded): the same script, same guards (backup location is mandatory and every image must be
+  in it, dry run by default, `--confirm` plus `ALLOW_REPROCESS=1`):
+  ```
+  python scripts/reprocess_images.py --source cloudinary --backup-dir <the backup> --fingerprint-only
+  ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source cloudinary --backup-dir <the backup> --fingerprint-only --confirm
+  ```
+  Resumable and idempotent (images that already have a hash are skipped). **NOT RUN against
+  production or real storage; the owner decides when.** Running it before step 4 is optional: it
+  also records the hash of the old, unmarked public file, which helps against copies of the old
+  files that are already out there; step 4 then adds the new hash and the mark, and both hashes
+  are kept.
+- Images that PR 110 already watermarked before this change carry no invisible mark (issue 115);
+  images shorter than about 256px on a side can be hashed but not marked-read.
+
 ## Not verified against real services
 
-The Cloudinary calls, the R2/S3 calls, the migration, the backup and the re-process have been exercised with fakes only (in-memory stores, a temp folder, SQLite). The Cloudinary console wording above is from memory and may differ. Do
+The Cloudinary calls, the R2/S3 calls, the migration, the backup, the re-process and the fingerprint registry have been exercised with fakes only (in-memory stores, a temp folder, SQLite; the `image_fingerprints` migration was only generated as SQL offline, never run on Postgres). The invisible mark was measured on 4 synthetic/sample images, never on real artwork or on real storage, and the Railway memory limit was not checked. The Cloudinary console wording above is from memory and may differ. Do
 the first real run on staging, with a dry run first.

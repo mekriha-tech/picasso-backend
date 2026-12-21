@@ -12,6 +12,12 @@ counts and a sample of 3 before/after file sizes, and writes, changes and delete
     ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source cloudinary --backup-dir ... --confirm
     ALLOW_REPROCESS=1 python scripts/reprocess_images.py --source cloudinary --backup-dir ... --confirm --delete-old
 
+FINGERPRINT-ONLY (issue #111): add --fingerprint-only to only record the perceptual hash of each
+stored image in image_fingerprints. No stored file and no image row is changed, but everything
+else is the same: backup first, dry run by default, --confirm and ALLOW_REPROCESS=1. NOT TO BE RUN
+AGAINST PRODUCTION OR REAL STORAGE until the owner says so. Normal re-processing also adds the
+invisible mark and records mark id and hash.
+
 --confirm needs ALLOW_REPROCESS=1 in the environment (a second, deliberate step). Each image is
 only changed if its full and preview objects are in the backup with the exact same size; otherwise
 it is reported as BLOCKED and left alone. New objects are written under new random keys and the
@@ -32,7 +38,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from app.services.image_backup import BackupRefused  # noqa: E402
-from app.services.image_reprocess import ReprocessRefused, reprocess_images  # noqa: E402
+from app.services.image_reprocess import (  # noqa: E402
+    ReprocessRefused,
+    backfill_fingerprints,
+    reprocess_images,
+)
 
 PROVIDER_CHOICES = ("cloudinary", "r2", "s3")
 
@@ -49,10 +59,14 @@ def parse_args(argv):
     p.add_argument("--confirm", action="store_true", help="actually apply (also needs ALLOW_REPROCESS=1)")
     p.add_argument("--delete-old", action="store_true", help="also delete the old public objects (needs --confirm)")
     p.add_argument("--limit", type=int, default=None, help="process at most N images this run")
+    p.add_argument("--fingerprint-only", action="store_true",
+                   help="only record perceptual hashes; changes no stored file (same guards)")
     p.add_argument("--log", type=Path, default=Path("reprocess-log.jsonl"), help="JSON-lines log of changes")
     args = p.parse_args(argv)
     if args.delete_old and not args.confirm:
         p.error("--delete-old only works together with --confirm")
+    if args.delete_old and args.fingerprint_only:
+        p.error("--delete-old does not apply to --fingerprint-only (no file is replaced)")
     if args.limit is not None and args.limit < 1:
         p.error("--limit must be at least 1")
     return args
@@ -94,6 +108,12 @@ def main(argv=None) -> int:
 
     async def go() -> int:
         async with AsyncSessionLocal() as db:
+            if args.fingerprint_only:
+                report = await backfill_fingerprints(
+                    db, storage, backup, confirm=args.confirm, limit=args.limit
+                )
+                print("\n".join(report.lines()))
+                return 1 if report.errors else 0
             report = await reprocess_images(
                 db, storage, backup, confirm=args.confirm, delete_old=args.delete_old,
                 limit=args.limit, log_path=args.log if args.confirm else None,
