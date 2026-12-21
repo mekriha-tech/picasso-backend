@@ -3,10 +3,10 @@
 Adds artworks.display_priority SMALLINT NOT NULL DEFAULT 0, CHECK between -100 and 100. Higher
 shows earlier, negative goes last, 0 is normal. Every existing row takes 0, so nothing moves.
 
-Chained after b7d3f1a9c5e2 (image protection, PR #110), the head of main when this was written.
+Chained after c8e2a5d7f1b3 (invisible watermark, PR #116), the head of main.
 
 Revision ID: d1a4c7e9b2f6
-Revises: b7d3f1a9c5e2
+Revises: c8e2a5d7f1b3
 Create Date: 2026-12-21 12:00:00.000000
 
 """
@@ -16,7 +16,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "d1a4c7e9b2f6"
-down_revision: Union[str, Sequence[str], None] = "b7d3f1a9c5e2"
+down_revision: Union[str, Sequence[str], None] = "c8e2a5d7f1b3"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
