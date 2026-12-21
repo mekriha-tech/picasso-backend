@@ -63,6 +63,24 @@ def _decimal(raw: dict, name: str, errors: dict, label: str, max_value: Decimal)
     return number.quantize(Decimal("0.01"))
 
 
+PRIORITY_ERROR = "Display priority must be a whole number from -100 to 100."
+MIN_PRIORITY, MAX_PRIORITY = -100, 100
+
+
+def parse_display_priority(value, errors: dict | None = None) -> int:
+    """Blank is 0 (normal). Anything but a whole number in -100..100 is an error."""
+    text = (str(value) if value is not None else "").strip()
+    if not text:
+        return 0
+    body = text[1:] if text[0] in "+-" else text
+    if not (body.isascii() and body.isdecimal()) or not MIN_PRIORITY <= int(text) <= MAX_PRIORITY:
+        if errors is None:
+            raise ArtworkValidationError({"display_priority": PRIORITY_ERROR})
+        errors["display_priority"] = PRIORITY_ERROR
+        return 0
+    return int(text)
+
+
 def parse_sale_price(value: str) -> Decimal | None:
     """The optional "actual sale price" an admin types when marking a work sold."""
     errors: dict[str, str] = {}
@@ -90,6 +108,7 @@ def form_values(artwork: Artwork) -> dict[str, str]:
         "listing_type": artwork.listing_type.value,
         "price": s(artwork.price),
         "description": s(artwork.description),
+        "display_priority": str(artwork.display_priority or 0),
     }
 
 
@@ -180,6 +199,11 @@ async def clean_artwork_form(db: AsyncSession, raw: dict, existing: Artwork | No
             listing != existing.listing_type.value or price != old_price
         ):
             errors["listing_type"] = "Sold artworks can't change listing type or price."
+
+    # Only when the form sends it: the review grid, CSV import and Studio share this validation
+    # and must not reset a pin. Blank means normal (0).
+    if "display_priority" in raw:
+        clean["display_priority"] = parse_display_priority(raw.get("display_priority"), errors)
 
     if errors:
         raise ArtworkValidationError(errors)

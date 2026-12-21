@@ -18,9 +18,14 @@ from app.services.teaser import TEASER_LIMIT
 
 PUBLIC_STATUSES = (ArtworkStatus.published, ArtworkStatus.reserved, ArtworkStatus.sold)
 
-# Newest first, with id as a deterministic tiebreak (many rows can share a NULL/equal
+# The default order: admin display priority first (higher earlier, negative last, issue #114),
+# then newest, with id as a deterministic tiebreak (many rows can share a NULL/equal
 # published_at); get_featured_artworks and get_teaser_artwork_ids must agree on this order.
-_NEWEST_FIRST = (Artwork.published_at.desc().nullslast(), Artwork.id.desc())
+_NEWEST_FIRST = (
+    Artwork.display_priority.desc(),
+    Artwork.published_at.desc().nullslast(),
+    Artwork.id.desc(),
+)
 
 SORT_COLUMNS = {
     "newest": Artwork.published_at,
@@ -157,6 +162,8 @@ async def list_public_artworks(
 ) -> tuple[list[dict], str | None]:
     sort_col = SORT_COLUMNS.get(sort, Artwork.published_at)
     descending = sort != "price_asc"
+    # Admin display priority leads the newest-first order only; price sorts ignore it.
+    by_priority = sort_col is Artwork.published_at
 
     query = _public_artworks()
     if only_ids is not None:
@@ -184,15 +191,33 @@ async def list_public_artworks(
             raise InvalidCursorError("Invalid cursor")
         raw_value, cursor_id = decoded
         try:
-            cursor_value = (
-                datetime.fromisoformat(raw_value)
-                if sort_col is Artwork.published_at
-                else Decimal(raw_value)
-            )
+            if by_priority:
+                # "<priority>|<published_at>"; a cursor without the priority (issued before
+                # display priority existed) is read as priority 0.
+                raw_priority, sep, raw_when = raw_value.rpartition("|")
+                cursor_priority = int(raw_priority) if sep else 0
+                cursor_value = datetime.fromisoformat(raw_when)
+            elif sort_col is Artwork.published_at:
+                cursor_value = datetime.fromisoformat(raw_value)
+            else:
+                cursor_value = Decimal(raw_value)
         except (ValueError, InvalidOperation, TypeError):
             raise InvalidCursorError("Invalid cursor")
 
-        if descending:
+        if by_priority:
+            query = query.where(
+                or_(
+                    Artwork.display_priority < cursor_priority,
+                    and_(
+                        Artwork.display_priority == cursor_priority,
+                        or_(
+                            sort_col < cursor_value,
+                            and_(sort_col == cursor_value, Artwork.id < cursor_id),
+                        ),
+                    ),
+                )
+            )
+        elif descending:
             query = query.where(
                 or_(sort_col < cursor_value, and_(sort_col == cursor_value, Artwork.id < cursor_id))
             )
@@ -206,7 +231,11 @@ async def list_public_artworks(
     else:
         order = sort_col.desc() if descending else sort_col.asc()
     id_order = Artwork.id.desc() if descending else Artwork.id.asc()
-    query = query.order_by(order, id_order).limit(limit + 1)
+    if by_priority:
+        query = query.order_by(Artwork.display_priority.desc(), order, id_order)
+    else:
+        query = query.order_by(order, id_order)
+    query = query.limit(limit + 1)
 
     rows = (await db.execute(query)).all()
 
@@ -219,6 +248,8 @@ async def list_public_artworks(
         last_artwork = rows[-1][0]
         last_sort_value = getattr(last_artwork, sort_col.key)
         if last_sort_value is not None:
+            if by_priority:
+                last_sort_value = f"{last_artwork.display_priority}|{last_sort_value.isoformat()}"
             next_cursor = encode_cursor(last_sort_value, last_artwork.id)
 
     return items, next_cursor

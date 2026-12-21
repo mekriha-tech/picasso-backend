@@ -49,7 +49,11 @@ PUBLIC_ARTWORK_STATUSES = {
 
 
 async def list_artworks(
-    db: AsyncSession, status: ArtworkStatus | str | None = None
+    db: AsyncSession,
+    status: ArtworkStatus | str | None = None,
+    *,
+    pinned_only: bool = False,
+    by_priority: bool = False,
 ) -> list[tuple[Artwork, str]]:
     query = (
         select(Artwork, ArtistProfile.display_name)
@@ -58,7 +62,12 @@ async def list_artworks(
     )
     if status is not None:
         query = query.where(Artwork.status == status)
-    query = query.order_by(Artwork.created_at.desc())
+    if pinned_only:  # anything the admin moved off normal, up or down
+        query = query.where(Artwork.display_priority != 0)
+    if by_priority:
+        query = query.order_by(Artwork.display_priority.desc(), Artwork.created_at.desc())
+    else:
+        query = query.order_by(Artwork.created_at.desc())
     result = await db.execute(query)
     return [(artwork, display_name) for artwork, display_name in result.all()]
 

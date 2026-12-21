@@ -17,12 +17,15 @@
         <option value="{{ s }}" {% if current_status == s %}selected{% endif %}>{{ s }}</option>
       {% endfor %}
     </select>
+    <label><input type="checkbox" name="pinned" value="1" {% if pinned_only %}checked{% endif %} onchange="this.form.submit()"> Pinned only</label>
+    <label><input type="checkbox" name="sort" value="priority" {% if by_priority %}checked{% endif %} onchange="this.form.submit()"> Sort by display priority</label>
   </form>
   <table>
-    <tr><th>Title</th><th>Artist</th><th>Listing type</th><th>Status</th><th>Change status</th></tr>
+    <tr><th>Title</th><th>Display priority</th><th>Artist</th><th>Listing type</th><th>Status</th><th>Change status</th></tr>
     {% for artwork, artist_display_name in artworks %}
       <tr>
         <td><a href="/admin/artworks/{{ artwork.id }}/edit">{{ artwork.title }}</a></td>
+        <td>{% if artwork.display_priority %}<span class="badge">{{ "%+d"|format(artwork.display_priority) }}</span>{% else %}0{% endif %}</td>
         <td>{{ artist_display_name }} <small><a href="/admin/artists/{{ artwork.artist_id }}/bulk-artworks">bulk upload</a></small></td>
         <td>{{ artwork.listing_type.value }}</td>
         <td><span class="badge">{{ artwork.status.value }}</span>{% if artwork.sold %} <span class="badge">Sold</span>{% endif %}</td>

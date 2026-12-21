@@ -77,6 +77,11 @@ class Artwork(Base):
     review_note: Mapped[str | None] = mapped_column(Text)
     # When it last entered the review queue; NULL unless pending_review.
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Admin-set display order (issue #114): higher shows earlier, negative goes last, 0 is normal.
+    # Only applies to the newest-first order, never to price sorts.
+    display_priority: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=0, server_default="0"
+    )
     view_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -88,4 +93,7 @@ class Artwork(Base):
     __table_args__ = (
         CheckConstraint("listing_type <> 'sale' OR price IS NOT NULL", name="sale_needs_price"),
         CheckConstraint("listing_type <> 'display' OR price IS NULL", name="display_has_no_price"),
+        CheckConstraint(
+            "display_priority BETWEEN -100 AND 100", name="artworks_display_priority_range"
+        ),
     )

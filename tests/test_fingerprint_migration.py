@@ -29,7 +29,9 @@ def sql(direction, rng):
 
 def test_the_migration_chain_has_one_head_and_ours_follows_image_protection():
     scripts = ScriptDirectory.from_config(config())
-    assert scripts.get_heads() == [REVISION]
+    heads = scripts.get_heads()
+    assert len(heads) == 1  # later migrations may follow ours, but never a second head
+    assert REVISION in {r.revision for r in scripts.walk_revisions(head=heads[0])}
     assert scripts.get_revision(REVISION).down_revision == PARENT
 
 

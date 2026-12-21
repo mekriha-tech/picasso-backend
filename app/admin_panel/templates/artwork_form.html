@@ -63,6 +63,11 @@
       {% if errors.price %}<span class="field-error">{{ errors.price }}</span>{% endif %}
       {% if values.listing_type == "display" %}<small class="hint">To put this work up for sale, choose listing type: sale and enter a price.</small>{% endif %}
     </label>
+    <label>Display priority
+      <input type="number" name="display_priority" value="{{ values.display_priority }}" min="-100" max="100" step="1" placeholder="0">
+      {% if errors.display_priority %}<span class="field-error">{{ errors.display_priority }}</span>{% endif %}
+      <small class="hint">Higher = earlier. Negative = last. 0 = normal.</small>
+    </label>
     <label>Description (the "Story" tab)
       <textarea name="description" rows="6">{{ values.description }}</textarea>
       {% if errors.description %}<span class="field-error">{{ errors.description }}</span>{% endif %}
