@@ -26,7 +26,7 @@ router = APIRouter()
 
 FORM_FIELDS = (
     "artist_id", "title", "year", "medium", "dimensions", "width_cm", "height_cm",
-    "category", "listing_type", "price", "description",
+    "category", "listing_type", "price", "description", "display_priority",
 )
 LISTING_TYPES = [t.value for t in ListingType]
 
@@ -109,16 +109,24 @@ async def _form_values(request: Request) -> dict:
 async def artworks_list(
     request: Request,
     status: str | None = None,
+    pinned: str | None = None,
+    sort: str | None = None,
     error: str | None = None,
     notice: str | None = None,
     admin: User = Depends(get_session_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
+    pinned_only = pinned == "1"
+    by_priority = sort == "priority"
     try:
-        rows = await artworks_service.list_artworks(db, status=status)
+        rows = await artworks_service.list_artworks(
+            db, status=status, pinned_only=pinned_only, by_priority=by_priority
+        )
     except Exception:
         await db.rollback()
-        rows = await artworks_service.list_artworks(db, status=None)
+        rows = await artworks_service.list_artworks(
+            db, status=None, pinned_only=pinned_only, by_priority=by_priority
+        )
     return templates.TemplateResponse(
         request,
         "artworks_list.html",
@@ -126,6 +134,8 @@ async def artworks_list(
             "artworks": rows,
             "pending_count": await artwork_review.pending_count(db),
             "current_status": status,
+            "pinned_only": pinned_only,
+            "by_priority": by_priority,
             "statuses": [s.value for s in ArtworkStatus],
             "error": error,
             "notice": notice,

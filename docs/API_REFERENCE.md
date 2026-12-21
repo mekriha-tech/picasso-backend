@@ -1289,6 +1289,10 @@ All params optional.
   `listing_type='display'`, which per the `display_has_no_price` CHECK constraint always has
   `price = NULL`. This isn't a bug; it'll start returning real results once `sale`-listing
   artworks exist (an admin sets the price when approving or editing).
+  **Order (issue #114):** `newest` (and `ending_soon`) put admin-pinned works first
+  (`display_priority` high to low, negative last), then newest first. Price sorts ignore it. No
+  response field exposes the priority, and `next_cursor` stays an opaque string. The same order
+  applies to the homepage featured rows, an artist's `works`, and the guest teaser.
 - `min_price`/`max_price`: numeric strings; non-numeric or non-finite (`NaN`/`Infinity`) → `400`
 - `tier`: `master` / `emerging` - only works whose artist has that effective tier (see "Artist tiers");
   any other value -> `422`. Combines with every other filter and with `cursor` paging, e.g.
