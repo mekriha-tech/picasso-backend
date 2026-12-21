@@ -63,6 +63,7 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 - **10h.** Artist tiers (owner decision, issue #104). Canvico stays a place for high-value work: veteran artists carry a Master badge and emerging artists have their own section with accessible prices; every artist and every work is still reviewed and approved by the owner. Effective tier = `artist_profiles.tier_override` (`master` / `emerging`, admin only, audit logged) if set, else `master` when `years_practising >= 15`, else `emerging` (unknown years = `emerging`). Computed in `app/services/artist_tier.py` on every read, never stored; artists cannot change it. Existing artists start on automatic (NULL override), so no data backfill. `tier` is on artist objects and on the artist block of artwork cards; `GET /artworks` and `GET /artists` take `tier=master|emerging`, `GET /artworks` also `max_price`. The guest teaser sample takes the newest 6 works of each tier (topped up to 12 with the newest overall).
 - **10i.** Display priority (owner decision, issue #114). `artworks.display_priority` (SMALLINT, -100..100, default 0) is set by an admin only (artwork edit form; the admin list shows it and can filter to pinned works or sort by it). Higher shows earlier, negative goes last, 0 is normal; within equal priority the order is newest first (`published_at` desc, then id desc). It leads the default newest-first order everywhere it is used: `GET /artworks` with `sort=newest` or `ending_soon`, the homepage featured rows, an artist's works, and the guest teaser sample (which stays in step with the featured rows). It does not affect `price_asc` / `price_desc`. The pagination cursor carries the priority so pages stay stable. Not exposed in any public response; no frontend change.
 - **10i.** Artist licence (owner decision, issue #108). The artist confirms once: "These works are my own and I give Canvico permission to display and promote them." Stored as `licence_accepted_at` + `licence_terms_version` on the application (copied to the profile on approval), read-only in the admin artist edit page. Asked at application submit and artwork submit through the optional boolean `licence_accepted`; enforced (`422`, fixed copy) only when `LICENCE_ACCEPTANCE_REQUIRED` is on, so the frontend checkbox can ship first. A new `LICENCE_TERMS_VERSION` (app/services/licence.py) asks everyone again. Open choice: when to turn enforcement on (`needs-decision`; default off).
+- **10k.** Proof of origin (owner decision, issue #111). The metadata of 10j disappears on "Save as", so every protected image also carries an **invisible mark** in its pixels (full and preview) and is entered in a **fingerprint registry**. The mark is an opaque random 48-bit id plus a version byte, error corrected; it holds no name, no email and nothing readable, and it maps (through `image_fingerprints`) to the artwork image. It is built to survive JPEG/PNG/WebP re-save (quality 70 and up), resizing to 50-100% and light crops; it can still be lost to heavy edits, so a missing mark proves nothing. The registry also stores a 64-bit perceptual hash of each stored full image (similarity hint only). **Verification is admin only**: `scripts/verify_image.py` and the admin page `GET/POST /admin/verify-image`, with a signed evidence download (JSON and text) for takedown requests. There is no public or JSON-API route that reveals, checks or looks up the mark. The mark key is `FORENSIC_MARK_KEY` (falls back to a key derived from `SECRET_KEY`); it must be kept and never rotated. Per-buyer marks for purchased downloads are a later feature. See `docs/STORAGE.md`.
 - **10j.** Image protection (owner decision, issue #108). Nobody should get a print-quality, unmarked copy from the site; screenshots are not preventable, so every copy is marked and impractical. Public full derivative: long edge 1600px (`FULL_MAX_EDGE`), preview 800px, never upscaled. New artwork and application photos get a baked-in watermark ("(c) <Artist display name> . Canvico": faint diagonal repeat on the full image, small corner mark on the preview) and a minimal copyright tag (EXIF Copyright, XMP rights and web statement URL; no GPS, no camera data). `artwork_images.protected_at` marks images that carry it. Existing images are converted by `scripts/reprocess_images.py` (dry run by default, only after the private backup from `scripts/backup_images.py`; see `docs/STORAGE.md`). Avatars are not watermarked. VR flipbook galleries are vendor content and out of scope.
 - **10g.** Guests may open the first VR gallery only (owner decision, issue #96). "First" is the first published exhibition in the public list order (`sort_order`, then `created_at`, then id), so reordering rotates it. A logged-out visitor sees everything hung in that one (this replaces the 2026-11-22 teaser limit for it alone); every other gallery is `locked`: title, description and cover, but no tour URL and no artworks. Signed-in users see all. Non-public works and artists (rule 10f, deactivation) stay hidden in every gallery. Enforced on the server.
 
@@ -247,7 +248,26 @@ CREATE TABLE artwork_images (
 );
 CREATE UNIQUE INDEX one_primary_image_per_artwork
   ON artwork_images(artwork_id) WHERE is_primary;
+
+-- Proof-of-origin registry (rule 10k, issue #111). Admin-only data; never in a public response.
+-- The rows outlive the image they describe (ON DELETE SET NULL; artwork_id and artist_profile_id
+-- are plain copies without a foreign key), so a takedown can still name the artist.
+CREATE TABLE image_fingerprints (
+  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  artwork_image_id    UUID REFERENCES artwork_images(id) ON DELETE SET NULL,
+  application_work_id UUID REFERENCES application_works(id) ON DELETE SET NULL, -- until approval links the artwork image
+  artwork_id          UUID,
+  artist_profile_id   UUID,
+  algorithm           TEXT NOT NULL CHECK (algorithm IN ('mark-v1', 'phash64-v1')),
+  hash                TEXT NOT NULL,   -- mark-v1: 12 hex chars (id in the pixels); phash64-v1: 16 hex chars
+  source              TEXT NOT NULL DEFAULT 'upload' CHECK (source IN ('upload', 'reprocess', 'backfill')),
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (artwork_image_id, algorithm, hash)
+  -- plus the length CHECK per algorithm, and:
+);
+CREATE UNIQUE INDEX uq_image_fingerprints_mark ON image_fingerprints(hash) WHERE algorithm = 'mark-v1';
 ```
+`source = 'backfill'` rows were computed later from a stored file, so their `created_at` is not the upload date.
 
 **Slugs (decided, issue #55):** an artwork's `slug` is regenerated when its title changes only while
 it has never been published. `published_at` is set at first publish and never cleared; once set,
@@ -703,6 +723,7 @@ One answer per question; a follow-up is a new question.
 | HTML panel | `/admin/artists*` | Admin-created artists (account + profile + photo + one-time temporary password), attach a profile to an existing buyer, reissue a temporary password. Not part of the JSON API; see `docs/API_REFERENCE.md` |
 | HTML panel | `/admin/artists/{artist_profile_id}/edit` | Edit an existing artist's display name, primary medium, years practising, statement, location, tier (rule 10h) and photo (rules as `PATCH /me/artist-profile`). Slug, account email, website and Instagram are not touched. Refuses a stale form; audit logged. Not part of the JSON API |
 | HTML panel | `/admin/artists/{artist_profile_id}/bulk-artworks*` | Bulk-add drafts from photos (12 per batch), review grid with per-row publish (rules 8, 10), CSV details import with preview. Not part of the JSON API; see `docs/API_REFERENCE.md` |
+| HTML panel | `/admin/verify-image` | "Check an image" (rule 10k): upload a suspect image, read its hidden mark, match it against the fingerprint registry, download signed evidence (JSON or text). Session admin only, rate limited (10 per 10 minutes per admin), one check at a time, 15 MB. Not part of the JSON API, deliberately: nothing public can probe the mark |
 | CRUD | `/admin/exhibitions` · `/admin/testimonials` | Content. **Not built as JSON:** galleries are managed through the HTML admin panel (`/admin/exhibitions*`, see `docs/API_REFERENCE.md`); testimonials have no admin yet |
 
 ### 4.9 Background jobs

@@ -14,3 +14,4 @@ from app.models.notification import Notification
 from app.models.question import Question
 from app.models.admin_message import AdminMessage
 from app.models.shipping_quote import ShippingQuote
+from app.models.image_fingerprint import ImageFingerprint

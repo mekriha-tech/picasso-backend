@@ -1,7 +1,12 @@
 """Re-process the artwork images stored before image protection existed (issue #108, step 4).
 
 Each unprotected image (protected_at IS NULL) is rebuilt from its stored full-size object:
-1600px cap, watermark, copyright tag. See docs/STORAGE.md.
+1600px cap, watermark, copyright tag, invisible mark, and its perceptual hash and mark id are
+recorded in image_fingerprints (issue #111). See docs/STORAGE.md.
+
+`backfill_fingerprints` (script flag --fingerprint-only) is the lighter sibling: it only computes
+the perceptual hash of what is stored today and writes registry rows. It changes no stored file
+and no image row, and has the same guards (backup verified first, dry run by default, --confirm).
 
 Safety properties:
 - Dry run is the default. Nothing is written, changed or deleted unless `confirm=True`.
@@ -33,7 +38,8 @@ from app.models.application_work import ApplicationWork
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork
 from app.models.artwork_image import ArtworkImage
-from app.services import image_processing
+from app.models.image_fingerprint import PHASH_ALGORITHM, ImageFingerprint
+from app.services import fingerprints, image_processing, perceptual_hash
 from app.services.image_backup import BackupTarget, verify_backed_up
 from app.services.image_migration import Fetcher, _object_refs, default_fetcher
 from app.services.storage import ImageStorage, storage_delete, storage_put
@@ -62,6 +68,7 @@ class ReprocessReport:
     images_candidates: int = 0  # rows still without protected_at on this provider
     would_reprocess: int = 0  # dry run only: ready (backup verified) and processable
     images_reprocessed: int = 0
+    fingerprints_recorded: int = 0  # images given an invisible mark id and a perceptual hash
     blocked_no_backup: int = 0
     skipped_not_owned: int = 0
     old_objects_deleted: int = 0
@@ -75,6 +82,7 @@ class ReprocessReport:
         out = [
             f"{tag}unprotected images on this provider:    {self.images_candidates}",
             f"ready (backup verified, decodes):           {self.would_reprocess if self.dry_run else self.images_reprocessed}",
+            f"fingerprints recorded (mark id + hash):    {self.fingerprints_recorded}",
             f"BLOCKED, not in the backup (or wrong size):  {self.blocked_no_backup}",
             f"skipped (not owned by this env):             {self.skipped_not_owned}",
             f"old public objects deleted:                  {self.old_objects_deleted}",
@@ -191,7 +199,7 @@ async def reprocess_images(
             ))
         if not confirm:
             report.would_reprocess += 1
-            continue
+            continue  # a dry run records nothing, not even fingerprints
 
         new_full_key, new_preview_key = _random_key(storage), _random_key(storage)
         uploaded: list[str] = []
@@ -209,8 +217,13 @@ async def reprocess_images(
             row.storage_key, row.preview_storage_key = new_full_key, new_preview_key
             row.width_px, row.height_px = processed.width, processed.height
             row.protected_at = now
+            artwork = await db.get(Artwork, row.artwork_id)
+            fingerprints.add_fingerprints(
+                db, mark_id=processed.mark_id, phash=processed.phash, artwork_image_id=image_id,
+                artwork_id=row.artwork_id, artist_profile_id=artwork.artist_id if artwork else None,
+                source="reprocess",
+            )
             if row.is_primary:
-                artwork = await db.get(Artwork, row.artwork_id)
                 if artwork is not None and artwork.primary_image_url == old["url"]:
                     artwork.primary_image_url = new_url
             works = (
@@ -244,6 +257,7 @@ async def reprocess_images(
             "new_url": new_url, "new_preview_url": new_preview_url,
         })
         report.images_reprocessed += 1
+        report.fingerprints_recorded += 1
 
         if delete_old:
             old_keys = [old["key"], old["preview_key"]]
@@ -255,4 +269,97 @@ async def reprocess_images(
                     report.old_objects_deleted += 1
                 except Exception as exc:
                     report.errors.append(f"image {image_id}: could not delete old {key} ({type(exc).__name__})")
+    return report
+
+
+@dataclass
+class BackfillReport:
+    dry_run: bool = True
+    images_candidates: int = 0  # rows on this provider with no perceptual hash yet
+    would_record: int = 0
+    recorded: int = 0
+    blocked_no_backup: int = 0
+    skipped_not_owned: int = 0
+    errors: list[str] = field(default_factory=list)
+
+    def lines(self) -> list[str]:
+        tag = "DRY RUN - nothing was written. Add --confirm to apply.\n" if self.dry_run else ""
+        out = [
+            f"{tag}FINGERPRINT-ONLY: no stored file and no image row is changed, only registry rows are added.",
+            f"images without a perceptual hash:            {self.images_candidates}",
+            f"ready (backup verified, decodes):           {self.would_record if self.dry_run else self.recorded}",
+            f"BLOCKED, not in the backup (or wrong size):  {self.blocked_no_backup}",
+            f"skipped (not owned by this env):             {self.skipped_not_owned}",
+            f"errors:                                      {len(self.errors)}",
+        ]
+        out += [f"  ! {e}" for e in self.errors]
+        return out
+
+
+async def backfill_fingerprints(
+    db: AsyncSession,
+    storage: ImageStorage,
+    backup: BackupTarget,
+    *,
+    confirm: bool = False,
+    limit: int | None = None,
+    fetch: Fetcher = default_fetcher,
+) -> BackfillReport:
+    """Records the perceptual hash of every stored image that has none. Only the hash: the old
+    objects carry no invisible mark, so no mark id is recorded (re-processing adds one). The
+    guards match reprocess_images: the full and preview objects must be in the verified backup,
+    and nothing is written without `confirm`. Each image is committed on its own."""
+    if not storage.configured:
+        raise ReprocessRefused("The storage provider is not configured.")
+    report = BackfillReport(dry_run=not confirm)
+
+    has_hash = select(ImageFingerprint.artwork_image_id).where(
+        ImageFingerprint.algorithm == PHASH_ALGORITHM, ImageFingerprint.artwork_image_id.is_not(None)
+    )
+    ids = (
+        await db.execute(
+            select(ArtworkImage.id)
+            .where(
+                ArtworkImage.storage_provider == storage.provider,
+                ArtworkImage.storage_key.is_not(None),
+                ArtworkImage.id.not_in(has_hash),
+            )
+            .order_by(ArtworkImage.id)
+        )
+    ).scalars().all()
+    report.images_candidates = len(ids)
+    if limit is not None:
+        ids = ids[:limit]
+
+    for image_id in ids:
+        image = await db.get(ArtworkImage, image_id)
+        refs = _object_refs(image)
+        artwork_id = image.artwork_id
+        await db.rollback()
+        if len(refs) != 2 or not all(storage.owns(k, u) for k, u in refs):
+            report.skipped_not_owned += 1
+            continue
+        try:
+            fetched = [await asyncio.to_thread(fetch, u) for _, u in refs]
+            if not all(verify_backed_up(backup, k, f.data) for (k, _), f in zip(refs, fetched)):
+                report.blocked_no_backup += 1
+                continue
+            decoded, _ = await asyncio.to_thread(image_processing.load_image, fetched[0].data)
+            value = perceptual_hash.to_hex(await asyncio.to_thread(perceptual_hash.phash, decoded))
+            artist_id = (
+                await db.execute(select(Artwork.artist_id).where(Artwork.id == artwork_id))
+            ).scalar_one_or_none()
+            if not confirm:
+                await db.rollback()
+                report.would_record += 1
+                continue
+            fingerprints.add_fingerprints(
+                db, mark_id=None, phash=value, artwork_image_id=image_id, artwork_id=artwork_id,
+                artist_profile_id=artist_id, source="backfill",
+            )
+            await db.commit()
+            report.recorded += 1
+        except Exception as exc:
+            await db.rollback()
+            report.errors.append(f"image {image_id}: {type(exc).__name__}: {exc}")
     return report
