@@ -16,7 +16,7 @@ from app.services.cooldowns import is_in_reapply_cooldown, reapply_available_at
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ListingType, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
-from app.services import image_processing, licence
+from app.services import fingerprints, image_processing, licence
 from app.services import notifications as notifications_service
 from app.services.slugs import generate_unique_slug
 from app.services.storage import (
@@ -264,7 +264,7 @@ async def upload_application_work_image(
         work = await _get_work(db, application_id, slot_index)
         dropped: list[tuple[str, str, str | None]] = []
         if work is None:
-            work = ApplicationWork(application_id=application_id, slot_index=slot_index, title="")
+            work = ApplicationWork(id=uuid.uuid4(), application_id=application_id, slot_index=slot_index, title="")
             db.add(work)
         else:
             dropped = _stored_files(work)
@@ -274,6 +274,9 @@ async def upload_application_work_image(
         work.storage_key = full_key
         work.preview_storage_key = preview_key
         work.protected_at = datetime.now(timezone.utc)
+        fingerprints.add_fingerprints(
+            db, mark_id=processed.mark_id, phash=processed.phash, application_work_id=work.id
+        )
         await db.commit()
     except Exception:
         await db.rollback()
@@ -444,12 +447,18 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
         await db.flush()
         # An uploaded photo is shared, not copied: the artwork image points at the same objects
         # (and carries their storage keys so the artwork pipeline can delete them later).
-        db.add(ArtworkImage(
+        image = ArtworkImage(
+            id=uuid.uuid4(),
             artwork_id=artwork.id, url=work.image_url, preview_url=work.preview_url,
             storage_provider=work.storage_provider, storage_key=work.storage_key,
             preview_storage_key=work.preview_storage_key, is_primary=True, sort_order=0,
             protected_at=work.protected_at,
-        ))
+        )
+        db.add(image)
+        await db.flush()
+        await fingerprints.link_application_work(
+            db, work.id, artwork_image_id=image.id, artwork_id=artwork.id, artist_profile_id=profile.id
+        )
 
     application.status = ApplicationStatus.approved
     application.reviewed_at = func.now()

@@ -15,6 +15,9 @@ Rules:
   Canvico" mark and the preview a small corner mark, baked into the pixels, plus a minimal
   copyright tag (EXIF Copyright and an XMP rights block with a URL). Nothing else is written:
   no GPS, no camera data. Without a name (avatars) there is no mark and no metadata at all.
+- Protected images also carry an invisible forensic mark in the pixels (app/services/forensic_mark.py:
+  an opaque random id that survives re-saving, resizing and light crops) and the result includes a
+  64-bit perceptual hash. The caller stores both in image_fingerprints (issue #111).
 - The watermark font is DejaVu Sans (Bitstream Vera licence, which allows bundling and
   redistribution; see app/assets/fonts/DEJAVU-LICENSE.txt).
 """
@@ -29,6 +32,8 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
+
+from app.services import forensic_mark, perceptual_hash
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_PIXELS = 40_000_000
@@ -67,6 +72,8 @@ class ProcessedImage:
     width: int
     height: int
     content_type: str = OUTPUT_CONTENT_TYPE
+    mark_id: str | None = None  # 12 hex characters of the invisible mark; None when not protected
+    phash: str | None = None  # 16 hex characters, perceptual hash of the stored full image
 
 
 @lru_cache(maxsize=16)
@@ -182,12 +189,15 @@ def _copyright_metadata(label: str) -> tuple[bytes, bytes]:
 
 def _encode(
     img: Image.Image, max_edge: int, quality: int, icc_profile: bytes | None,
-    label: str | None = None, mark=None,
-) -> tuple[bytes, tuple[int, int]]:
+    label: str | None = None, mark=None, mark_id: bytes | None = None, want_hash: bool = False,
+) -> tuple[bytes, tuple[int, int], str | None]:
     work = img.copy()
     work.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)  # only ever shrinks
     if label is not None:
         work = mark(work, label)
+        if mark_id is not None:
+            work = forensic_mark.embed(work, mark_id)  # rebinding frees the unmarked copy
+    fingerprint = perceptual_hash.to_hex(perceptual_hash.phash(work)) if want_hash else None
     out = io.BytesIO()
     kwargs = {"quality": quality, "method": 4}
     if icc_profile:
@@ -195,13 +205,14 @@ def _encode(
     if label is not None:
         kwargs["exif"], kwargs["xmp"] = _copyright_metadata(label)
     work.save(out, format="WEBP", **kwargs)
-    return out.getvalue(), work.size
+    return out.getvalue(), work.size, fingerprint
 
 
-def process_image(data: bytes, artist_name: str | None = "", *, protect: bool = True) -> ProcessedImage:
-    """Protected by default: watermark and copyright tag, using `artist_name` (blank reads
-    "Artist"). Only an explicit `protect=False` (avatars) skips both, so a caller that forgets
-    the arguments cannot publish an unmarked artwork."""
+def load_image(data: bytes) -> tuple[Image.Image, bytes | None]:
+    """Validates and decodes an image (the same checks for uploads and for suspect images sent to
+    the admin verifier): size, real JPEG/PNG/WebP format, pixel cap before decoding, full decode
+    (so truncated or corrupt files fail), first frame only, orientation applied. Returns the
+    RGB/RGBA image and its ICC profile. Raises InvalidImageError / ImageTooLargeError."""
     if len(data) > MAX_UPLOAD_BYTES:
         raise ImageTooLargeError(TOO_LARGE_MESSAGE)
     if not data:
@@ -234,8 +245,30 @@ def process_image(data: bytes, artist_name: str | None = "", *, protect: bool = 
         raise ImageTooLargeError(TOO_MANY_PIXELS_MESSAGE)
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError, EOFError):
         raise InvalidImageError(INVALID_IMAGE_MESSAGE)
+    return img, icc_profile
+
+
+def process_image(
+    data: bytes, artist_name: str | None = "", *, protect: bool = True, mark_id: bytes | None = None
+) -> ProcessedImage:
+    """Protected by default: watermark, copyright tag, invisible mark and perceptual hash, using
+    `artist_name` (blank reads "Artist"). Only an explicit `protect=False` (avatars) skips all of
+    them, so a caller that forgets the arguments cannot publish an unmarked artwork.
+    `mark_id` (6 bytes) is random unless the caller supplies one."""
+    img, icc_profile = load_image(data)
 
     label = watermark_label(artist_name) if protect else None
-    full, size = _encode(img, FULL_MAX_EDGE, FULL_QUALITY, icc_profile, label, _full_watermark)
-    preview, _ = _encode(img, PREVIEW_MAX_EDGE, PREVIEW_QUALITY, icc_profile, label, _preview_watermark)
-    return ProcessedImage(full=full, preview=preview, width=size[0], height=size[1])
+    if protect and mark_id is None:
+        mark_id = forensic_mark.new_mark_id()
+    if not protect:
+        mark_id = None
+    full, size, fingerprint = _encode(
+        img, FULL_MAX_EDGE, FULL_QUALITY, icc_profile, label, _full_watermark, mark_id, want_hash=protect
+    )
+    preview, _, _ = _encode(
+        img, PREVIEW_MAX_EDGE, PREVIEW_QUALITY, icc_profile, label, _preview_watermark, mark_id
+    )
+    return ProcessedImage(
+        full=full, preview=preview, width=size[0], height=size[1],
+        mark_id=mark_id.hex() if mark_id else None, phash=fingerprint,
+    )
