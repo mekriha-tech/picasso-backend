@@ -1,0 +1,258 @@
+"""The private copy of each uploaded artwork file (issue #120).
+
+The uploaded file is kept as it arrived, with one exception: EXIF and XMP GPS values are
+overwritten in place (same length, no re-encode, pixels untouched). It is stored through the
+storage layer's private calls, under its own random key, and only the admin panel can read it.
+
+The five `original_*` columns live on both `artwork_images` and `application_works`: an approved
+application photo shares its objects with the artwork image made from it.
+"""
+import io
+import logging
+import re
+import secrets
+import zlib
+from dataclasses import dataclass
+
+from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.admin_audit_log import AdminAuditLog
+from app.models.application_work import ApplicationWork
+from app.models.artist_profile import ArtistProfile
+from app.models.artwork import Artwork
+from app.models.artwork_image import ArtworkImage
+from app.models.user import User
+from app.services.storage import ImageStorage, storage_delete_private, storage_for_provider
+
+logger = logging.getLogger(__name__)
+
+NOT_STORED = "Original not stored, re-upload to add it"
+
+COLUMNS = (
+    "original_storage_provider", "original_storage_key", "original_width_px",
+    "original_height_px", "original_size_bytes",
+)
+_TYPES = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png"), "WEBP": ("webp", "image/webp")}
+
+
+@dataclass(frozen=True)
+class Original:
+    data: bytes
+    ext: str
+    content_type: str
+    width: int
+    height: int
+
+
+def prepare(data: bytes) -> Original:
+    """Call only with bytes that image_processing already accepted. Reads the header only."""
+    with Image.open(io.BytesIO(data)) as img:
+        ext, content_type = _TYPES[img.format]
+        width, height = img.size
+        if img.getexif().get(0x0112) in (5, 6, 7, 8):  # shown rotated by a quarter turn
+            width, height = height, width
+    return Original(strip_location(data), ext, content_type, width, height)
+
+
+def new_key(storage: ImageStorage, ext: str) -> str:
+    # Its own random name, so it cannot be derived from the public image's URL.
+    return f"{storage.key_prefix}/originals/{secrets.token_hex(16)}.{ext}"
+
+
+def content_type_for_key(key: str) -> str:
+    ext = key.rsplit(".", 1)[-1]
+    return next((ct for e, ct in _TYPES.values() if e == ext), "application/octet-stream")
+
+
+def record(row, storage: ImageStorage, key: str, original: Original) -> None:
+    row.original_storage_provider = storage.provider
+    row.original_storage_key = key
+    row.original_width_px = original.width
+    row.original_height_px = original.height
+    row.original_size_bytes = len(original.data)
+
+
+def copy(source, target) -> None:
+    for name in COLUMNS:
+        setattr(target, name, getattr(source, name))
+
+
+def clear(row) -> None:
+    for name in COLUMNS:
+        setattr(row, name, None)
+
+
+# ---------- location data ----------
+
+_TIFF_TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
+_XMP_GPS = (
+    re.compile(rb"""exif:GPS\w+\s*=\s*(?:"[^"<>]*"|'[^'<>]*')"""),
+    re.compile(rb"<exif:(GPS\w+)\b[^<>]*(?<!/)>.{0,2000}?</exif:\1>", re.DOTALL),
+)
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _png_chunks(data):
+    """(type, data_start, data_length) of each chunk."""
+    pos = len(_PNG_MAGIC)
+    while pos + 12 <= len(data):
+        length = int.from_bytes(data[pos:pos + 4], "big")
+        if pos + 12 + length > len(data):
+            return
+        yield data[pos + 4:pos + 8], pos + 8, length
+        pos += 12 + length
+
+
+def _tiff_starts(data: bytes) -> set[int]:
+    starts = set()
+    found = data.find(b"Exif\x00\x00")  # JPEG (also embedded secondary images), WebP
+    while found != -1 and len(starts) < 32:
+        starts.add(found + 6)
+        found = data.find(b"Exif\x00\x00", found + 6)
+    if data.startswith(_PNG_MAGIC):
+        starts.update(start for kind, start, _ in _png_chunks(data) if kind == b"eXIf")
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        pos = 12
+        while pos + 8 <= len(data):
+            length = int.from_bytes(data[pos + 4:pos + 8], "little")
+            if data[pos:pos + 4] == b"EXIF" and data[pos + 8:pos + 14] != b"Exif\x00\x00":
+                starts.add(pos + 8)
+            pos += 8 + length + (length & 1)
+    return starts
+
+
+def _gps_spans(data: bytes, tiff: int) -> list[tuple[int, int]]:
+    """Byte ranges holding the GPS directory and its values in the TIFF block at `tiff`.
+    Zeroing them leaves a valid, empty GPS directory."""
+    order = {b"II*\x00": "little", b"MM\x00*": "big"}.get(data[tiff:tiff + 4])
+    if order is None:
+        return []
+
+    def number(at: int, size: int) -> int:
+        if at < 0 or at + size > len(data):
+            raise ValueError("offset outside the file")
+        return int.from_bytes(data[at:at + size], order)
+
+    spans: list[tuple[int, int]] = []
+    try:
+        ifd, seen = tiff + number(tiff + 4, 4), set()
+        while ifd != tiff and ifd not in seen and len(seen) < 8:
+            seen.add(ifd)
+            count = number(ifd, 2)
+            for i in range(count):
+                entry = ifd + 2 + 12 * i
+                if number(entry, 2) != 0x8825:
+                    continue
+                gps = tiff + number(entry + 8, 4)
+                entries = number(gps, 2)
+                if not entries:
+                    continue
+                for j in range(entries):
+                    item = gps + 2 + 12 * j
+                    size = _TIFF_TYPE_SIZES.get(number(item + 2, 2), 1) * number(item + 4, 4)
+                    if size > 4:
+                        start = tiff + number(item + 8, 4)
+                        if start + size <= len(data):
+                            spans.append((start, start + size))
+                spans.append((gps, min(len(data), gps + 2 + 12 * entries + 4)))
+            ifd = tiff + number(ifd + 2 + 12 * count, 4)
+    except ValueError:
+        pass  # damaged metadata: clear what was found
+    return spans
+
+
+def strip_location(data: bytes) -> bytes:
+    """`data` with GPS values overwritten in place; the same object when there are none. Covers
+    EXIF (JPEG, PNG, WebP) and uncompressed XMP. Not covered: compressed PNG text chunks, maker
+    notes, place names typed into captions, and video appended to "motion photos"."""
+    # Bounded: a real photo has a few EXIF blocks, a crafted file could claim millions.
+    tiffs = sorted(_tiff_starts(data))[:32]
+    fills = [(start, end, 0) for tiff in tiffs for start, end in _gps_spans(data, tiff)]
+    fills += [(m.start(), m.end(), 0x20) for pattern in _XMP_GPS for m in pattern.finditer(data)]
+    if not fills:
+        return data
+    out = bytearray(data)
+    for start, end, value in fills:
+        out[start:end] = bytes([value]) * (end - start)
+    if data.startswith(_PNG_MAGIC):
+        for _, start, length in _png_chunks(data):
+            if any(start < end and first < start + length for first, end, _ in fills):
+                crc = zlib.crc32(out[start - 4:start + length])
+                out[start + length:start + length + 4] = crc.to_bytes(4, "big")
+    return bytes(out)
+
+
+# ---------- deleting and reading ----------
+
+def owner_of(row, storage: ImageStorage | None, resolve_storage=storage_for_provider) -> ImageStorage:
+    provider = row.original_storage_provider
+    if storage is not None and storage.provider == provider:
+        return storage
+    return resolve_storage(provider)
+
+
+async def delete_for_image(
+    db: AsyncSession, storage: ImageStorage | None, image: ArtworkImage,
+    resolve_storage=storage_for_provider,
+) -> None:
+    """Deletes the image's private original and clears it from every row that pointed at it.
+    Flushes nothing and commits nothing; a storage failure raises."""
+    key = image.original_storage_key
+    if not key:
+        return
+    shared = await db.execute(
+        select(ArtworkImage.id)
+        .where(ArtworkImage.original_storage_key == key, ArtworkImage.id != image.id)
+        .limit(1)
+    )
+    if shared.first() is None:
+        owner = owner_of(image, storage, resolve_storage)
+        if owner.owns_private(key):
+            await storage_delete_private(owner, key)
+        works = await db.execute(
+            select(ApplicationWork).where(ApplicationWork.original_storage_key == key)
+        )
+        for work in works.scalars().all():
+            clear(work)
+    clear(image)
+
+
+async def purge_artwork(
+    db: AsyncSession, storage: ImageStorage | None, artwork_id,
+    resolve_storage=storage_for_provider,
+) -> None:
+    """Best effort, after an artwork's deletion is committed. A row whose original could not be
+    deleted keeps its key, so the object can still be found."""
+    result = await db.execute(select(ArtworkImage).where(ArtworkImage.artwork_id == artwork_id))
+    for image in result.scalars().all():
+        try:
+            await delete_for_image(db, storage, image, resolve_storage)
+        except Exception as exc:
+            logger.warning(
+                "Could not delete the original of image %s (%s)", image.id, type(exc).__name__
+            )
+    await db.commit()
+
+
+async def record_download(db: AsyncSession, admin: User, image: ArtworkImage) -> None:
+    """Who downloaded which original, and when (admin_audit_log.created_at)."""
+    artist = (
+        await db.execute(
+            select(User)
+            .join(ArtistProfile, ArtistProfile.user_id == User.id)
+            .join(Artwork, Artwork.artist_id == ArtistProfile.id)
+            .where(Artwork.id == image.artwork_id)
+        )
+    ).scalars().first()
+    db.add(AdminAuditLog(
+        actor_id=admin.id,
+        actor_email=admin.email,
+        target_user_id=artist.id if artist else None,
+        target_email=artist.email if artist else "",
+        action=f"download_original:{image.id}",
+        artwork_id=image.artwork_id,
+    ))
+    await db.commit()
+    logger.info("Original of image %s downloaded by admin %s", image.id, admin.id)

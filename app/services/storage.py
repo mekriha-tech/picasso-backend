@@ -7,6 +7,9 @@ Which one receives NEW uploads is `STORAGE_BACKEND`; each image row remembers it
 network. When nothing is configured the app still boots; `get_image_storage()` then returns an
 `UnconfiguredStorage` whose operations raise `StorageNotConfiguredError` (the API's 503).
 
+Originals (issue #120) use the *_private calls, which never return a URL: Cloudinary stores them
+as "authenticated" raw assets, R2/S3 in a separate private bucket. There is no public fallback.
+
 Keys have the same shape on every provider, `<environment>/artworks/<random>.webp`, so moving an
 image between providers keeps its key (Cloudinary strips the extension to form its public_id).
 """
@@ -14,8 +17,9 @@ import asyncio
 import io
 import logging
 import re
+import urllib.request
 from functools import lru_cache
-from typing import Protocol
+from typing import Iterator, Protocol
 
 from app.core.config import settings
 
@@ -25,6 +29,7 @@ logger = logging.getLogger(__name__)
 CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 PROVIDERS = ("cloudinary", "r2", "s3")
+CHUNK_BYTES = 64 * 1024
 
 
 class StorageNotConfiguredError(Exception):
@@ -33,6 +38,16 @@ class StorageNotConfiguredError(Exception):
 
 class StorageError(Exception):
     """The storage backend rejected or failed a request."""
+
+
+class StorageTooLargeError(StorageError):
+    """The provider's plan does not accept a file this big."""
+
+
+def _chunks(stream) -> Iterator[bytes]:
+    with stream:
+        while chunk := stream.read(CHUNK_BYTES):
+            yield chunk
 
 
 def environment_prefix(environment: str) -> str:
@@ -61,6 +76,23 @@ class ImageStorage(Protocol):
         of that key in our store. Anything else (external URLs, other environments'
         objects) must never be deleted."""
 
+    private_configured: bool
+
+    def put_private(self, key: str, data: bytes, content_type: str) -> None:
+        """Store `data` where no public or guessable URL reaches it."""
+
+    def open_private(self, key: str) -> Iterator[bytes]:
+        """The stored bytes in chunks. Raises before the first chunk if it cannot be read."""
+
+    def delete_private(self, key: str) -> None: ...
+
+    def owns_private(self, key: str) -> bool: ...
+
+
+class _OwnsOriginals:
+    def owns_private(self, key: str) -> bool:
+        return key.startswith(f"{self.key_prefix}/originals/") and ".." not in key
+
 
 class UnconfiguredStorage:
     configured = False
@@ -80,8 +112,22 @@ class UnconfiguredStorage:
     def public_url(self, key: str) -> str:
         raise StorageNotConfiguredError("Image storage is not configured.")
 
+    private_configured = False
 
-class S3Storage:
+    def put_private(self, key: str, data: bytes, content_type: str) -> None:
+        raise StorageNotConfiguredError("Image storage is not configured.")
+
+    def open_private(self, key: str) -> Iterator[bytes]:
+        raise StorageNotConfiguredError("Image storage is not configured.")
+
+    def delete_private(self, key: str) -> None:
+        raise StorageNotConfiguredError("Image storage is not configured.")
+
+    def owns_private(self, key: str) -> bool:
+        raise StorageNotConfiguredError("Image storage is not configured.")
+
+
+class S3Storage(_OwnsOriginals):
     """S3-compatible object storage (AWS S3, Cloudflare R2, MinIO, ...) via boto3."""
 
     configured = True
@@ -98,9 +144,14 @@ class S3Storage:
         secret_access_key: str | None = None,
         key_prefix: str = "unknown",
         client=None,
+        private_bucket: str | None = None,
     ):
         self.key_prefix = key_prefix
         self._bucket = bucket
+        # A key inside the public bucket is reachable through its public domain, so originals
+        # need a bucket of their own.
+        self._private_bucket = private_bucket if private_bucket != bucket else None
+        self.private_configured = bool(self._private_bucket)
         self._public_base_url = public_base_url.rstrip("/")
         self.identity = f"s3:{endpoint_url or ''}:{bucket}"  # R2 and generic S3 share a namespace
         if client is None:
@@ -151,11 +202,43 @@ class S3Storage:
             raise StorageError("Could not store the image.") from exc
         return self.public_url(key)
 
+    def _require_private(self) -> str:
+        if not self._private_bucket:
+            raise StorageNotConfiguredError("Image storage is not configured.")
+        return self._private_bucket
+
+    def put_private(self, key: str, data: bytes, content_type: str) -> None:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        bucket = self._require_private()
+        try:
+            self._client.put_object(Bucket=bucket, Key=key, Body=data, ContentType=content_type)
+        except (BotoCoreError, ClientError) as exc:
+            logger.error("%s private upload failed for key %s: %s", self.provider, key, type(exc).__name__)
+            raise StorageError("Could not store the image.") from exc
+
+    def open_private(self, key: str) -> Iterator[bytes]:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        bucket = self._require_private()
+        try:
+            body = self._client.get_object(Bucket=bucket, Key=key)["Body"]
+        except (BotoCoreError, ClientError) as exc:
+            logger.error("%s private read failed for key %s: %s", self.provider, key, type(exc).__name__)
+            raise StorageError("Could not read the image from storage.") from exc
+        return _chunks(body)
+
+    def delete_private(self, key: str) -> None:
+        self._delete(self._require_private(), key)
+
     def delete(self, key: str) -> None:
+        self._delete(self._bucket, key)
+
+    def _delete(self, bucket: str, key: str) -> None:
         from botocore.exceptions import BotoCoreError, ClientError
 
         try:
-            self._client.delete_object(Bucket=self._bucket, Key=key)
+            self._client.delete_object(Bucket=bucket, Key=key)
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
                 return  # already gone: deleting is idempotent
@@ -177,7 +260,7 @@ class R2Storage(S3Storage):
         super().__init__(client=client, **kwargs)
 
 
-class CloudinaryStorage:
+class CloudinaryStorage(_OwnsOriginals):
     """Cloudinary via the official SDK.
 
     The key `staging/artworks/abc.webp` becomes public_id `staging/artworks/abc` (Cloudinary
@@ -189,6 +272,7 @@ class CloudinaryStorage:
 
     configured = True
     provider = "cloudinary"
+    private_configured = True
 
     def __init__(
         self,
@@ -198,6 +282,7 @@ class CloudinaryStorage:
         api_secret: str,
         key_prefix: str = "unknown",
         uploader=None,
+        opener=urllib.request.urlopen,
     ):
         self.key_prefix = key_prefix
         self.identity = f"cloudinary:{cloud_name}"
@@ -207,6 +292,51 @@ class CloudinaryStorage:
         if uploader is None:
             import cloudinary.uploader as uploader
         self._uploader = uploader
+        self._opener = opener
+
+    # Originals are "raw" assets: stored byte for byte, no transformations or derived copies, and
+    # no megapixel limit. "authenticated" means nothing is delivered without a signature made
+    # with the API secret.
+    _ORIGINAL = {"resource_type": "raw", "type": "authenticated"}
+
+    def put_private(self, key: str, data: bytes, content_type: str) -> None:
+        try:
+            self._uploader.upload(
+                io.BytesIO(data),
+                public_id=key,  # raw public ids keep the extension
+                overwrite=False,
+                unique_filename=False,
+                use_filename=False,
+                **self._ORIGINAL,
+                **self._auth,
+            )
+        except Exception as exc:
+            logger.error("Cloudinary private upload failed for key %s: %s", key, type(exc).__name__)
+            if "file size too large" in str(exc).lower():
+                limit = re.search(r"maximum is (\d+)", str(exc), re.IGNORECASE)
+                size = f" up to {int(limit[1]) // (1024 * 1024)} MB" if limit else " of a smaller size"
+                raise StorageTooLargeError(
+                    f"Image is too large to store. Image storage accepts files{size}."
+                ) from exc
+            raise StorageError("Could not store the image.") from exc
+
+    def open_private(self, key: str) -> Iterator[bytes]:
+        from cloudinary.utils import cloudinary_url
+
+        # The signed URL has no expiry, so it is used here and never leaves the server: not in
+        # a response, a log line or an exception.
+        url, _ = cloudinary_url(
+            key, sign_url=True, secure=True, analytics=False, **self._ORIGINAL, **self._auth
+        )
+        try:
+            stream = self._opener(url, timeout=30)
+        except Exception as exc:
+            logger.error("Cloudinary private read failed for key %s: %s", key, type(exc).__name__)
+            raise StorageError("Could not read the image from storage.") from None
+        return _chunks(stream)
+
+    def delete_private(self, key: str) -> None:
+        self._destroy(key, key, **self._ORIGINAL)
 
     @staticmethod
     def _public_id(key: str) -> str:
@@ -243,13 +373,12 @@ class CloudinaryStorage:
         return self.public_url(key)
 
     def delete(self, key: str) -> None:
+        self._destroy(self._public_id(key), key, resource_type="image", type="upload")
+
+    def _destroy(self, public_id: str, key: str, **kind) -> None:
         try:
             result = self._uploader.destroy(
-                self._public_id(key),
-                resource_type="image",
-                type="upload",
-                invalidate=True,
-                **self._auth,
+                public_id, invalidate=True, **kind, **self._auth
             )
         except Exception as exc:
             logger.error("Cloudinary destroy failed for key %s: %s", key, type(exc).__name__)
@@ -274,6 +403,7 @@ def build_storage(provider: str) -> ImageStorage:
         return R2Storage(
             bucket=settings.R2_BUCKET,
             public_base_url=settings.R2_PUBLIC_BASE_URL,
+            private_bucket=settings.R2_PRIVATE_BUCKET,
             account_id=settings.R2_ACCOUNT_ID,
             access_key_id=settings.R2_ACCESS_KEY_ID,
             secret_access_key=settings.R2_SECRET_ACCESS_KEY,
@@ -283,6 +413,7 @@ def build_storage(provider: str) -> ImageStorage:
         return S3Storage(
             bucket=settings.S3_BUCKET,
             public_base_url=settings.S3_PUBLIC_BASE_URL,
+            private_bucket=settings.S3_PRIVATE_BUCKET,
             endpoint_url=settings.S3_ENDPOINT_URL,
             region=settings.S3_REGION,
             access_key_id=settings.S3_ACCESS_KEY_ID,
@@ -336,3 +467,13 @@ async def storage_put(storage: ImageStorage, key: str, data: bytes, content_type
 
 async def storage_delete(storage: ImageStorage, key: str) -> None:
     await asyncio.to_thread(storage.delete, key)
+
+
+async def storage_put_private(
+    storage: ImageStorage, key: str, data: bytes, content_type: str
+) -> None:
+    await asyncio.to_thread(storage.put_private, key, data, content_type)
+
+
+async def storage_delete_private(storage: ImageStorage, key: str) -> None:
+    await asyncio.to_thread(storage.delete_private, key)

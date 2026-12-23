@@ -1,4 +1,6 @@
 """Private backup of every stored artwork image (issue #108, step 1). See docs/STORAGE.md.
+Includes the private originals of artwork images (issue #120), read through the storage layer
+from whichever provider holds them. Originals of undecided applications are not included.
 
 This runs BEFORE any image is re-processed, so the original (2400px, unmarked) objects can always
 be restored.
@@ -28,8 +30,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.artwork_image import ArtworkImage
-from app.services.image_migration import Fetcher, _object_refs, default_fetcher
-from app.services.storage import ImageStorage
+from app.services.image_migration import Fetched, Fetcher, _object_refs, default_fetcher
+from app.services import originals
+from app.services.storage import ImageStorage, storage_for_provider
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +171,7 @@ class BackupReport:
         out = [
             f"{tag}backup target:                     {self.location}",
             f"images on this provider:              {self.images_scanned}",
-            f"objects to back up (full + preview):  {self.objects_expected}",
+            f"objects to back up (incl. originals): {self.objects_expected}",
             f"objects copied now:                   {self.objects_copied}",
             f"already in the backup (size/hash ok): {self.already_present}",
             f"bytes in the backup:                  {self.bytes_total}",
@@ -207,6 +210,7 @@ async def backup_images(
     *,
     dry_run: bool = False,
     fetch: Fetcher = default_fetcher,
+    resolve_storage=storage_for_provider,
 ) -> BackupReport:
     if not source.configured:
         raise BackupRefused("The source storage provider is not configured.")
@@ -228,16 +232,25 @@ async def backup_images(
     for image_id in ids:
         image = await db.get(ArtworkImage, image_id)
         refs = _object_refs(image)
+        private = image and image.original_storage_key
+        provider = image.original_storage_provider
         await db.rollback()  # read-only loop: release the transaction between rows
         if not refs or not all(source.owns(key, url) for key, url in refs):
             report.skipped_not_owned += 1
             continue
+        if private:
+            refs.append((private, None))
         report.objects_expected += len(refs)
         if dry_run:
             continue
         for key, url in refs:
             try:
-                fetched = await asyncio.to_thread(fetch, url)
+                if url is None:  # the private original: no public URL to fetch
+                    owner = source if source.provider == provider else resolve_storage(provider)
+                    data = await asyncio.to_thread(lambda: b"".join(owner.open_private(key)))
+                    fetched = Fetched(data, originals.content_type_for_key(key))
+                else:
+                    fetched = await asyncio.to_thread(fetch, url)
                 data = fetched.data
                 if verify_backed_up(target, key, data):
                     report.already_present += 1

@@ -1,8 +1,9 @@
+import asyncio
 import uuid
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_panel.auth import get_session_admin_user
@@ -10,11 +11,12 @@ from app.admin_panel.csrf import verify_csrf
 from app.admin_panel.templates import templates
 from app.db.session import get_db
 from app.models.artwork import ArtworkStatus, ListingType
+from app.models.artwork_image import ArtworkImage
 from app.models.user import User
 from app.services import artwork_admin, artwork_review
 from app.services import artwork_images as images_service
 from app.services import artworks as artworks_service
-from app.services import image_processing
+from app.services import image_processing, originals
 from app.services.storage import (
     ImageStorage,
     StorageError,
@@ -243,17 +245,19 @@ async def artwork_delete(
     artwork_id: uuid.UUID,
     admin: User = Depends(get_session_admin_user),
     db: AsyncSession = Depends(get_db),
+    storage: ImageStorage = Depends(get_image_storage),
 ):
     artwork = await artworks_service.get_artwork_by_id(db, artwork_id)
     if artwork is None:
         return _redirect("/admin/artworks", error="Artwork not found.")
+    title = artwork.title
     try:
-        await artwork_admin.delete_artwork(db, artwork)
+        await artwork_admin.delete_artwork(db, artwork, storage)
     except artworks_service.ArtworkGoneError:
         return _redirect("/admin/artworks", error="Artwork not found.")
     except artwork_admin.ArtworkNotDeletableError as exc:
         return _redirect(f"/admin/artworks/{artwork_id}/delete", error=str(exc))
-    return _redirect("/admin/artworks", notice=f"Deleted {artwork.title}.")
+    return _redirect("/admin/artworks", notice=f"Deleted {title}.")
 
 
 @router.post("/artworks/{artwork_id}/status", dependencies=[Depends(verify_csrf)])
@@ -330,6 +334,44 @@ async def _image_action(artwork_id: uuid.UUID, action, success: str) -> Redirect
             return _redirect(_edit_url(artwork_id), error=STORAGE_NOT_CONFIGURED)
         return _redirect(_edit_url(artwork_id), error=str(exc))
     return _redirect(_edit_url(artwork_id), notice=success)
+
+
+@router.get("/artworks/{artwork_id}/images/{image_id}/original")
+async def artwork_image_original(
+    artwork_id: uuid.UUID,
+    image_id: uuid.UUID,
+    admin: User = Depends(get_session_admin_user),
+    db: AsyncSession = Depends(get_db),
+    storage: ImageStorage = Depends(get_image_storage),
+):
+    """The private original, streamed through this server: no storage URL reaches the browser."""
+    back = _edit_url(artwork_id)
+    image = await db.get(ArtworkImage, image_id)
+    if image is None or image.artwork_id != artwork_id:
+        return _redirect(back, error=images_service.IMAGE_NOT_FOUND)
+    key = image.original_storage_key
+    if not key:
+        return _redirect(back, error=originals.NOT_STORED)
+    try:
+        owner = originals.owner_of(image, storage)
+        if not owner.owns_private(key):
+            return _redirect(back, error="This original belongs to another environment.")
+        chunks = await asyncio.to_thread(owner.open_private, key)
+    except StorageNotConfiguredError:
+        return _redirect(back, error=STORAGE_NOT_CONFIGURED)
+    except StorageError as exc:
+        return _redirect(back, error=str(exc))
+    await originals.record_download(db, admin, image)
+    ext = key.rsplit(".", 1)[-1]
+    return StreamingResponse(
+        chunks,
+        media_type=originals.content_type_for_key(key),
+        headers={
+            "Content-Disposition": f'inline; filename="original-{image_id}.{ext}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/artworks/{artwork_id}/images/{image_id}/delete", dependencies=[Depends(verify_csrf)])

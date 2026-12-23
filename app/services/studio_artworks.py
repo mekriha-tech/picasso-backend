@@ -343,9 +343,11 @@ async def unlist_own_artwork(
     return await artworks_service.set_artwork_status(db, artwork, ArtworkStatus.unlisted.value)
 
 
-async def delete_own_artwork(db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID) -> None:
+async def delete_own_artwork(
+    db: AsyncSession, owner_id: uuid.UUID, artwork_id: uuid.UUID, storage=None
+) -> None:
     artwork = await lock_artwork(db, artwork_id, owner_id)
     # Reserved and sold works are covered: both count as approved.
     if artworks_service.has_been_published(artwork):
         await _refuse(db, APPROVED_DELETE)
-    await artwork_admin.delete_artwork(db, artwork)  # soft
+    await artwork_admin.delete_artwork(db, artwork, storage)  # soft

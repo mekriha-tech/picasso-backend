@@ -812,7 +812,8 @@ Clears one work slot on the draft. Accepts `0`, `1` or `2` (`2` only so an old t
 Uploads a photo for a work. `multipart/form-data` with one file field named **`file`** (JPEG, PNG or
 WebP, up to 15 MB and 40 megapixels). The filename and declared content type are ignored; the bytes
 must decode as a real image. The server stores a WebP full image (long edge <= 1600px, watermarked with the applicant's name) and an 800px
-watermarked preview; the original is not kept. `slot` must be `0` or `1`.
+watermarked preview. The uploaded file is also kept privately for the admin (GPS location removed);
+it is never returned by any endpoint. `slot` must be `0` or `1`.
 ```
 curl -X POST .../api/v1/me/artist-application/works/0/image \
   -H "Authorization: Bearer <token>" -F "file=@painting.jpg"
@@ -994,6 +995,15 @@ image's full-size `url`. Every image response item has this shape (`ArtworkImage
   - `409` `{"detail": "An artwork can have at most 12 images."}`
   - `503` `{"detail": "Image storage is not configured."}` (no storage provider configured)
   - `502` `{"detail": "Could not store the image."}` (the storage provider rejected the write; nothing is saved)
+
+**Private originals (issue #120), all artwork and application photo uploads** (admin, studio,
+application works): the uploaded file is also stored privately. No JSON request or response field
+exposes it; only the admin panel serves it. If it cannot be stored the whole upload fails with the
+errors above and nothing is saved. The storage plan may accept less than 15 MB (Cloudinary Free:
+10 MB per file); such a file answers `413`
+`{"detail": "Image is too large to store. Image storage accepts files up to 10 MB."}`. Show the
+`detail` text as is. Deleting an image, artwork or application photo also deletes its original.
+
 - `PUT /api/v1/admin/artworks/{id}/images/order` body `{"image_ids": ["uuid", ...]}` -> `200`
   `list[ArtworkImageOut]`. The list must contain every image of the artwork exactly once, else
   `422`. `sort_order` becomes the list position.

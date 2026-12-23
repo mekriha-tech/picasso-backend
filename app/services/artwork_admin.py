@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus, ListingType
-from app.services import quote_state
+from app.services import originals, quote_state
 from app.services.artworks import (
     PUBLIC_ARTWORK_STATUSES,
     apply_status,
@@ -20,6 +20,7 @@ from app.services.artworks import (
     lock_current,
 )
 from app.services.slugs import generate_unique_slug, slugify
+from app.services.storage import ImageStorage
 
 MAX_PRICE = Decimal("9999999999.99")
 MAX_DIMENSION_CM = Decimal("999999.99")
@@ -284,9 +285,12 @@ async def update_artwork(db: AsyncSession, artwork: Artwork, raw: dict) -> Artwo
     return artwork
 
 
-async def delete_artwork(db: AsyncSession, artwork: Artwork) -> None:
+async def delete_artwork(
+    db: AsyncSession, artwork: Artwork, storage: ImageStorage | None = None
+) -> None:
     """Soft delete (PRD 4.7). Sold and reserved artworks are part of order history, so they
-    stay. Images are kept in storage so the artwork can be restored. When auctions exist, an
+    stay. The display images are kept in storage so the artwork can be restored; the private
+    originals are deleted. When auctions exist, an
     artwork whose auction has bids must be refused here too (rule 9)."""
     await lock_current(db, artwork)  # a sale recorded meanwhile must be seen
     if artwork.sold or artwork.status == ArtworkStatus.sold:
@@ -298,7 +302,9 @@ async def delete_artwork(db: AsyncSession, artwork: Artwork) -> None:
     artwork.deleted_at = datetime.now(timezone.utc)
     apply_status(artwork, ArtworkStatus.removed)
     await quote_state.refresh_artwork_quotes(db, artwork)
+    artwork_id = artwork.id
     await db.commit()
+    await originals.purge_artwork(db, storage, artwork_id)
 
 
 async def list_artist_choices(db: AsyncSession) -> list[tuple[uuid.UUID, str]]:

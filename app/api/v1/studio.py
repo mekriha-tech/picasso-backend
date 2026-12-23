@@ -138,9 +138,10 @@ async def delete_my_artwork(
     artwork_id: uuid.UUID,
     artist: ApprovedArtist = Depends(require_approved_artist),
     db: AsyncSession = Depends(get_db),
+    storage: ImageStorage = Depends(get_image_storage),
 ):
     try:
-        await studio.delete_own_artwork(db, artist.profile.id, artwork_id)
+        await studio.delete_own_artwork(db, artist.profile.id, artwork_id, storage)
     except _ERRORS as exc:
         raise _http_error(exc)
     return Response(status_code=204)

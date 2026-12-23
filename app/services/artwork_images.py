@@ -24,14 +24,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
-from app.services import fingerprints, image_processing
+from app.services import fingerprints, image_processing, originals
 from app.services.artworks import PUBLIC_ARTWORK_STATUSES, has_been_published
 from app.services.storage import (
     ImageStorage,
     StorageNotConfiguredError,
+    StorageTooLargeError,
     storage_delete,
+    storage_delete_private,
     storage_for_provider,
     storage_put,
+    storage_put_private,
 )
 
 logger = logging.getLogger(__name__)
@@ -153,13 +156,14 @@ async def add_image(
     alt_text: str | None = None,
     owner_id: uuid.UUID | None = None,
 ) -> ArtworkImage:
-    if not storage.configured:
+    if not storage.configured or not storage.private_configured:
         raise StorageNotConfiguredError("Image storage is not configured.")
 
     # Decode, validate and re-encode before touching the DB lock or storage. CPU-bound, so it
     # runs in a worker thread. Raises InvalidImageError / ImageTooLargeError.
     artist_name = await _artist_name(db, artwork_id)
     processed = await asyncio.to_thread(image_processing.process_image, data, artist_name)
+    original = await asyncio.to_thread(originals.prepare, data)
 
     alt = (alt_text or "").strip()[:MAX_ALT_TEXT_LENGTH] or None
 
@@ -172,8 +176,11 @@ async def add_image(
         )
 
     full_key, preview_key = _random_key(storage), _random_key(storage)
+    original_key = originals.new_key(storage, original.ext)
     uploaded: list[str] = []
     try:
+        # Original first: it is the file most likely to be refused (size).
+        await storage_put_private(storage, original_key, original.data, original.content_type)
         full_url = await storage_put(storage, full_key, processed.full, processed.content_type)
         uploaded.append(full_key)
         preview_url = await storage_put(
@@ -196,6 +203,7 @@ async def add_image(
             height_px=processed.height,
             protected_at=datetime.now(timezone.utc),
         )
+        originals.record(image, storage, original_key, original)
         db.add(image)
         fingerprints.add_fingerprints(
             db, mark_id=processed.mark_id, phash=processed.phash, artwork_image_id=image.id,
@@ -204,13 +212,18 @@ async def add_image(
         if image.is_primary:
             artwork.primary_image_url = image.url
         await db.commit()
-    except Exception:
+    except Exception as exc:
         await db.rollback()
-        for key in uploaded:  # don't leave orphaned objects behind
+        # A failed upload may still have stored the file, so the original is always removed.
+        for remove, key in [(storage_delete_private, original_key)] + [
+            (storage_delete, key) for key in uploaded
+        ]:  # don't leave orphaned objects behind
             try:
-                await storage_delete(storage, key)
+                await remove(storage, key)
             except Exception:
                 logger.warning("Could not clean up orphaned object %s", key)
+        if isinstance(exc, StorageTooLargeError):
+            raise image_processing.ImageTooLargeError(str(exc)) from exc
         raise
     await db.refresh(image)
     return image
@@ -253,6 +266,7 @@ async def delete_image(
                 # that key's public URL; anything else is left alone.
                 if key and owner.owns(key, url):
                     await storage_delete(owner, key)
+        await originals.delete_for_image(db, storage, target, resolve_storage)
     except Exception:
         await db.rollback()
         raise

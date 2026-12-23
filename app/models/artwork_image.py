@@ -38,6 +38,14 @@ class ArtworkImage(Base):
     # re-process script). NULL = still the old unmarked derivative. Guards against marking twice.
     protected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # Private copy of the uploaded file (app/services/originals.py). Never put these in a public
+    # or artist schema. NULL = not stored (external URL, or uploaded before issue #120).
+    original_storage_provider: Mapped[str | None] = mapped_column(Text)
+    original_storage_key: Mapped[str | None] = mapped_column(Text)
+    original_width_px: Mapped[int | None] = mapped_column(Integer)
+    original_height_px: Mapped[int | None] = mapped_column(Integer)
+    original_size_bytes: Mapped[int | None] = mapped_column(Integer)
+
     __table_args__ = (
         Index("one_primary_image_per_artwork", "artwork_id", unique=True, postgresql_where=text("is_primary")),
     )

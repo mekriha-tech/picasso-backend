@@ -16,15 +16,18 @@ from app.services.cooldowns import is_in_reapply_cooldown, reapply_available_at
 from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork, ListingType, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
-from app.services import fingerprints, image_processing, licence
+from app.services import fingerprints, image_processing, licence, originals
 from app.services import notifications as notifications_service
 from app.services.slugs import generate_unique_slug
 from app.services.storage import (
     ImageStorage,
     StorageNotConfiguredError,
+    StorageTooLargeError,
     storage_delete,
+    storage_delete_private,
     storage_for_provider,
     storage_put,
+    storage_put_private,
 )
 
 logger = logging.getLogger(__name__)
@@ -113,11 +116,14 @@ IMAGE_REQUIRED = "Add a photo or an image_url for this work."
 
 
 def _stored_files(work: ApplicationWork) -> list[tuple[str, str, str | None]]:
-    """(provider, key, url) of the objects an uploaded work holds. Empty for an external link.
-    Read this BEFORE committing: a commit expires the row."""
+    """(provider, key, url) of the objects an uploaded work holds; url None marks the private
+    original. Empty for an external link. Read this BEFORE committing: a commit expires the row."""
+    private = []
+    if work.original_storage_key:
+        private.append((work.original_storage_provider, work.original_storage_key, None))
     if not work.storage_provider:
-        return []
-    return [
+        return private
+    return private + [
         (work.storage_provider, key, url)
         for key, url in ((work.storage_key, work.image_url), (work.preview_storage_key, work.preview_url))
         if key
@@ -130,19 +136,26 @@ def _clear_stored_fields(work: ApplicationWork) -> None:
     work.storage_key = None
     work.preview_storage_key = None
     work.protected_at = None
+    originals.clear(work)
 
 
 async def _file_still_referenced(db: AsyncSession, key: str) -> bool:
     in_images = await db.execute(
         select(ArtworkImage.id)
-        .where(or_(ArtworkImage.storage_key == key, ArtworkImage.preview_storage_key == key))
+        .where(or_(
+            ArtworkImage.storage_key == key, ArtworkImage.preview_storage_key == key,
+            ArtworkImage.original_storage_key == key,
+        ))
         .limit(1)
     )
     if in_images.first() is not None:
         return True
     in_works = await db.execute(
         select(ApplicationWork.id)
-        .where(or_(ApplicationWork.storage_key == key, ApplicationWork.preview_storage_key == key))
+        .where(or_(
+            ApplicationWork.storage_key == key, ApplicationWork.preview_storage_key == key,
+            ApplicationWork.original_storage_key == key,
+        ))
         .limit(1)
     )
     return in_works.first() is not None
@@ -162,7 +175,10 @@ async def cleanup_stored_files(
             if await _file_still_referenced(db, key):
                 continue
             owner = storage if storage is not None and storage.provider == provider else resolve_storage(provider)
-            if owner.owns(key, url):
+            if url is None:
+                if owner.owns_private(key):
+                    await storage_delete_private(owner, key)
+            elif owner.owns(key, url):
                 await storage_delete(owner, key)
         except Exception:
             logger.warning("Could not clean up application photo %s", key)
@@ -224,7 +240,7 @@ async def upload_application_work_image(
     applicant fills the title with PUT). Replaces and cleans up any earlier photo."""
     if application.status != ApplicationStatus.draft:
         raise ApplicationNotEditableError(NOT_EDITABLE)
-    if not storage.configured:
+    if not storage.configured or not storage.private_configured:
         raise StorageNotConfiguredError("Image storage is not configured.")
     # The photo is watermarked with the applicant's name and never re-marked, so the name must
     # exist first (otherwise it would read "(c) Artist").
@@ -237,6 +253,7 @@ async def upload_application_work_image(
     processed = await asyncio.to_thread(
         image_processing.process_image, data, application.full_name.strip()
     )
+    original = await asyncio.to_thread(originals.prepare, data)
 
     # Re-read the status under a row lock so a concurrent submit cannot be overtaken.
     locked = (
@@ -254,8 +271,10 @@ async def upload_application_work_image(
     prefix = storage.key_prefix
     full_key = f"{prefix}/artworks/{secrets.token_hex(16)}.webp"
     preview_key = f"{prefix}/artworks/{secrets.token_hex(16)}.webp"
+    original_key = originals.new_key(storage, original.ext)
     uploaded: list[str] = []
     try:
+        await storage_put_private(storage, original_key, original.data, original.content_type)
         full_url = await storage_put(storage, full_key, processed.full, processed.content_type)
         uploaded.append(full_key)
         preview_url = await storage_put(storage, preview_key, processed.preview, processed.content_type)
@@ -274,17 +293,22 @@ async def upload_application_work_image(
         work.storage_key = full_key
         work.preview_storage_key = preview_key
         work.protected_at = datetime.now(timezone.utc)
+        originals.record(work, storage, original_key, original)
         fingerprints.add_fingerprints(
             db, mark_id=processed.mark_id, phash=processed.phash, application_work_id=work.id
         )
         await db.commit()
-    except Exception:
+    except Exception as exc:
         await db.rollback()
-        for key in uploaded:  # don't leave orphaned objects behind
+        for remove, key in [(storage_delete_private, original_key)] + [
+            (storage_delete, key) for key in uploaded
+        ]:  # don't leave orphaned objects behind
             try:
-                await storage_delete(storage, key)
+                await remove(storage, key)
             except Exception:
                 logger.warning("Could not clean up orphaned object %s", key)
+        if isinstance(exc, StorageTooLargeError):
+            raise image_processing.ImageTooLargeError(str(exc)) from exc
         raise
     await db.refresh(work)
     await cleanup_stored_files(db, dropped, storage)
@@ -454,6 +478,7 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
             preview_storage_key=work.preview_storage_key, is_primary=True, sort_order=0,
             protected_at=work.protected_at,
         )
+        originals.copy(work, image)
         db.add(image)
         await db.flush()
         await fingerprints.link_application_work(

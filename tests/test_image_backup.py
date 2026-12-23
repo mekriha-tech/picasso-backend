@@ -78,12 +78,15 @@ def test_backs_up_every_full_and_preview_object_byte_for_byte(harness, src, tmp_
     imgs = seed(harness, src)
     target = LocalDirTarget(tmp_path / "bk")
     r = run(harness, src, target)
-    assert (r.images_scanned, r.objects_expected, r.objects_copied, r.errors) == (2, 4, 4, [])
+    assert (r.images_scanned, r.objects_expected, r.objects_copied, r.errors) == (2, 6, 6, [])
     assert r.skipped_external == 1
     for im in imgs:
         for key in (im.storage_key, im.preview_storage_key):
             assert (tmp_path / "bk" / key).read_bytes() == src.store.objects[key][0]
-    assert r.bytes_total == sum(len(d) for d, _ in src.store.objects.values())
+        original = im.original_storage_key
+        assert (tmp_path / "bk" / original).read_bytes() == src.store.private_objects[original][0]
+    stored = {**src.store.objects, **src.store.private_objects}
+    assert r.bytes_total == sum(len(d) for d, _ in stored.values())
     # the source is only ever read
     assert src.store.deleted == []
 
@@ -93,9 +96,10 @@ def test_manifest_lists_every_object_with_size_and_hash(harness, src, tmp_path):
     target = LocalDirTarget(tmp_path / "bk")
     run(harness, src, target)
     manifest = json.loads((tmp_path / "bk" / "_manifest.json").read_text())
-    assert len(manifest["objects"]) == 4
+    assert len(manifest["objects"]) == 6
+    stored = {**src.store.objects, **src.store.private_objects}
     for o in manifest["objects"]:
-        data = src.store.objects[o["key"]][0]
+        data = stored[o["key"]][0]
         assert o["bytes"] == len(data) and o["sha256"] == hashlib.sha256(data).hexdigest()
 
 
@@ -103,7 +107,7 @@ def test_dry_run_downloads_and_writes_nothing(harness, src, tmp_path):
     seed(harness, src)
     target = LocalDirTarget(tmp_path / "bk")
     r = run(harness, src, target, dry_run=True)
-    assert (r.objects_expected, r.objects_copied) == (4, 0) and r.dry_run
+    assert (r.objects_expected, r.objects_copied) == (6, 0) and r.dry_run
     assert src.fetched == [] and not (tmp_path / "bk").exists()
     assert any("DRY RUN" in line for line in r.lines())
 
@@ -114,12 +118,12 @@ def test_rerun_is_resumable_and_does_not_rewrite(harness, src, tmp_path):
     src_key = next(iter(src.store.objects))
     src.broken.add(src.store.public_url(src_key))  # one object fails the first time
     r1 = run(harness, src, target)
-    assert r1.objects_copied == 3 and len(r1.errors) == 1
+    assert r1.objects_copied == 5 and len(r1.errors) == 1
     src.broken.clear()
     r2 = run(harness, src, target)
-    assert (r2.objects_copied, r2.already_present, r2.errors) == (1, 3, [])
+    assert (r2.objects_copied, r2.already_present, r2.errors) == (1, 5, [])
     r3 = run(harness, src, target)
-    assert (r3.objects_copied, r3.already_present) == (0, 4)
+    assert (r3.objects_copied, r3.already_present) == (0, 6)
 
 
 def test_size_mismatch_in_the_backup_is_replaced_and_verified(harness, src, tmp_path):
