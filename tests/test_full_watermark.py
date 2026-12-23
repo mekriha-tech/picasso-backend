@@ -41,7 +41,7 @@ def blobs(mask: np.ndarray, cell=40) -> int:
 
 
 def test_strength_is_one_named_constant_and_subtle():
-    assert ip.FULL_MARK_OPACITY == 0.06
+    assert ip.FULL_MARK_OPACITY == 0.05
     assert ip.FULL_MARK_OPACITY < 0.12
 
 

@@ -49,7 +49,7 @@ FONT_PATH = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "DejaV
 COPYRIGHT_URL = "https://canvico.com"
 BRAND = "Canvico"
 MAX_NAME_CHARS = 60
-FULL_MARK_OPACITY = 0.06  # strength of the faint full-image mark; the one number to tune (was 0.12)
+FULL_MARK_OPACITY = 0.05  # strength of the faint full-image mark; the one number to tune (was 0.12)
 # centre of each mark as (fraction of width, fraction of height); three, none in the middle
 FULL_MARK_PLACEMENTS = ((0.27, 0.20), (0.73, 0.80), (0.27, 0.80))
 FULL_MARK_ANGLE = 30  # degrees, rising to the right
