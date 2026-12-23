@@ -31,7 +31,8 @@ from functools import lru_cache
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, UnidentifiedImageError
 
 from app.services import forensic_mark, perceptual_hash
 
@@ -48,7 +49,9 @@ FONT_PATH = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "DejaV
 COPYRIGHT_URL = "https://canvico.com"
 BRAND = "Canvico"
 MAX_NAME_CHARS = 60
-FULL_MARK_OPACITY = 0.12  # faint diagonal repeat on the full image
+FULL_MARK_OPACITY = 0.05  # strength of the faint full-image mark; the one number to tune (was 0.12)
+# centre of each mark as (fraction of width, fraction of height); three, none in the middle
+FULL_MARK_PLACEMENTS = ((0.27, 0.20), (0.73, 0.80), (0.27, 0.80))
 FULL_MARK_ANGLE = 30  # degrees, rising to the right
 PREVIEW_MARK_OPACITY = 0.6  # small corner mark on the preview
 
@@ -117,40 +120,43 @@ def _draw_mark(layer: Image.Image, xy, text: str, font, alpha: int, anchor="la")
 
 
 def _full_watermark(img: Image.Image, label: str) -> Image.Image:
-    """Repeated diagonal text over the whole image. Light fill with a dark outline, so it shows
-    on both light and dark art, at low opacity so the artwork is not blurred or hidden.
+    """A few faint diagonal marks (FULL_MARK_PLACEMENTS), not a pattern over the whole picture.
 
-    Drawn as two single-channel masks (glyphs, and their outline) instead of RGBA layers, which
-    keeps the peak memory per upload to a few tens of MB."""
+    No white-with-black-outline text: each pixel under a letter is nudged a fixed number of grey
+    levels (FULL_MARK_OPACITY as if laid over mid-grey) towards white where the picture is dark
+    around it and towards black where it is light, so it is equally faint on dark, grey and light
+    art. Which way is decided from the blurred local brightness. Memory: one single-channel mask
+    plus a small low-resolution brightness map, then the pixels in 64-row bands."""
     w, h = img.size
     size = max(18, round(max(w, h) / 30))
     font = _font(size)
-    stroke = max(1, size // 16)
-    tw = math.ceil(font.getlength(label))
-    cell_w, cell_h = tw + size * 3, size * 5
-    side = math.ceil(math.hypot(w, h))
-    glyphs = Image.new("L", (side, side), 0)
-    outline = Image.new("L", (side, side), 0)
-    draw_glyphs, draw_outline = ImageDraw.Draw(glyphs), ImageDraw.Draw(outline)
-    alpha = round(255 * FULL_MARK_OPACITY)
-    row = 0
-    for y in range(-cell_h, side + cell_h, cell_h):
-        offset = (row % 2) * cell_w // 2  # stagger rows so no column of gaps survives a crop
-        for x in range(-cell_w + offset, side + cell_w, cell_w):
-            draw_glyphs.text((x, y), label, font=font, anchor="la", fill=alpha)
-            draw_outline.text(
-                (x, y), label, font=font, anchor="la", fill=alpha, stroke_width=stroke, stroke_fill=alpha
-            )
-        row += 1
-    left, top = (side - w) // 2, (side - h) // 2
-    box = (left, top, left + w, top + h)
-    glyphs = glyphs.rotate(FULL_MARK_ANGLE, resample=Image.Resampling.BICUBIC).crop(box)
-    outline = outline.rotate(FULL_MARK_ANGLE, resample=Image.Resampling.BICUBIC).crop(box)
-    ring = ImageChops.subtract(outline, glyphs)  # outline only, so the glyph interior stays light
-    out = img.convert("RGBA")
-    out.paste(Image.new("RGBA", (w, h), (0, 0, 0, 255)), (0, 0), ring)
-    out.paste(Image.new("RGBA", (w, h), (255, 255, 255, 255)), (0, 0), glyphs)
-    return out.convert(img.mode if img.mode in ("RGB", "RGBA") else "RGB")
+    tw, th = math.ceil(font.getlength(label)), size * 2
+    text = Image.new("L", (tw + size, th), 0)
+    ImageDraw.Draw(text).text((size // 2, th // 2), label, font=font, anchor="lm", fill=255)
+    text = text.rotate(FULL_MARK_ANGLE, resample=Image.Resampling.BICUBIC, expand=True)
+    mask = Image.new("L", (w, h), 0)
+    for fx, fy in FULL_MARK_PLACEMENTS:
+        pos = (round(w * fx - text.width / 2), round(h * fy - text.height / 2))
+        mask.paste(ImageChops.lighter(mask.crop((*pos, pos[0] + text.width, pos[1] + text.height)), text), pos)
+
+    # local brightness at 1/8 resolution, blurred over about a letter height, scaled back up
+    small = img.convert("RGB").convert("L").resize((max(1, w // 8), max(1, h // 8)), Image.Resampling.BOX)
+    small = small.filter(ImageFilter.GaussianBlur(max(1.0, size / 16)))
+    local = np.asarray(small.resize((w, h), Image.Resampling.BILINEAR))
+    step = FULL_MARK_OPACITY * 128  # grey levels: what that opacity of white does over mid-grey
+    rgb = np.array(img.convert("RGB"))  # writable copy
+    cover = np.asarray(mask)
+    for y0 in range(0, h, 64):
+        y1 = min(h, y0 + 64)
+        c = cover[y0:y1]
+        if not c.any():
+            continue
+        shift = np.where(local[y0:y1] < 128, 1.0, -1.0) * (c / 255.0) * step
+        rgb[y0:y1] = np.clip(np.rint(rgb[y0:y1] + shift[..., None]), 0, 255).astype(np.uint8)
+    out = Image.fromarray(rgb)
+    if img.mode == "RGBA":
+        out.putalpha(img.getchannel("A"))
+    return out
 
 
 def _preview_watermark(img: Image.Image, label: str) -> Image.Image:
