@@ -100,9 +100,14 @@ stopped; every copy is marked and impractical. What the code does for NEW upload
 
 - Full image long edge capped at **1600px** (`FULL_MAX_EDGE`, was 2400), preview 800px, never
   upscaled, WebP quality unchanged.
-- **Watermark** baked into the pixels: on the full image a faint (12% opacity) repeated diagonal
-  "(c) <Artist display name> . Canvico" (light text with a dark outline so it shows on light and
-  dark art; staggered rows so cropping does not remove it); on the preview a small corner mark.
+- **Watermark** baked into the pixels: on the full image a faint "(c) <Artist display name> . Canvico"
+  in **three** places (`FULL_MARK_PLACEMENTS`: top left, bottom left, bottom right; never the middle
+  of the picture, and any half of the image still holds at least one), at 30 degrees. Strength is
+  one constant, `FULL_MARK_OPACITY` (**0.06**, was 0.12 with a dense pattern over the whole image
+  and a black outline). It has no outline: under each letter the pixels are shifted by
+  `FULL_MARK_OPACITY x 128` grey levels (about 8 at 0.06), towards white where the picture is dark
+  around it and towards black where it is light (decided from the blurred local brightness), so it
+  is equally faint on dark, grey and light art. On the preview a small corner mark.
   Names the bundled font cannot draw are dropped (blank name: "Artist"), at most 60 characters.
 - **Copyright tag only**: EXIF `Copyright` (plain ASCII, "(c) Name - Canvico", because EXIF cannot
   hold the (c) sign) and an XMP block with the exact "(c) Name . Canvico" text and a web statement
@@ -391,6 +396,11 @@ Embedding takes about 0.1 seconds per 1600px image.
   also records the hash of the old, unmarked public file, which helps against copies of the old
   files that are already out there; step 4 then adds the new hash and the mark, and both hashes
   are kept.
+- **Only new uploads get the subtler mark (issue 118).** Images uploaded before it keep the old
+  12% dense mark baked into their pixels; the unmarked original is not stored, so it cannot be
+  redone: the artist has to upload the artwork again. `scripts/reprocess_images.py` does not touch
+  them: it only selects images with `protected_at` empty (never watermarked, uploaded before PR 110)
+  and it never lays a second visible mark over an image that already has `protected_at`.
 - Images that PR 110 already watermarked before this change carry no invisible mark (issue 115);
   images shorter than about 256px on a side can be hashed but not marked-read.
 
