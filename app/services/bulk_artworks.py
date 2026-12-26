@@ -18,7 +18,7 @@ from app.models.artwork import Artwork, ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
 from app.services import artwork_admin, artwork_images, image_processing
 from app.services import artworks as artworks_service
-from app.services.storage import ImageStorage, StorageError
+from app.services.storage import ImageStorage, StorageError, StorageNotConfiguredError
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +144,7 @@ async def upload_photo(
             image_processing.InvalidImageError,
             image_processing.ImageTooLargeError,
             StorageError,
+            StorageNotConfiguredError,
             artwork_admin.ArtworkValidationError,
         ) as exc:
             await db.rollback()

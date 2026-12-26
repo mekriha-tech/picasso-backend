@@ -999,8 +999,9 @@ image's full-size `url`. Every image response item has this shape (`ArtworkImage
 **Private originals (issue #120), all artwork and application photo uploads** (admin, studio,
 application works): the uploaded file is also stored privately. No JSON request or response field
 exposes it; only the admin panel serves it. If it cannot be stored the whole upload fails with the
-errors above and nothing is saved. The storage plan may accept less than 15 MB (Cloudinary Free:
-10 MB per file); such a file answers `413`
+errors above and nothing is saved (`502` `Could not store the original file in private storage, so
+nothing was uploaded.`; `503` when that storage is not fully configured). While originals are kept
+on Cloudinary Free (`ORIGINALS_STORAGE` unset) a file over 10 MB answers `413`
 `{"detail": "Image is too large to store. Image storage accepts files up to 10 MB."}`. Show the
 `detail` text as is. Deleting an image, artwork or application photo also deletes its original.
 

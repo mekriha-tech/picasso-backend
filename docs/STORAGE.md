@@ -18,7 +18,8 @@ Artwork images live in an external object store behind one small interface
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE_URL` | All five required for R2. |
 | `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_BASE_URL` | Required for generic S3. |
 | `S3_ENDPOINT_URL`, `S3_REGION` | Optional for generic S3 (endpoint for non-AWS stores, region for AWS). |
-| `R2_PRIVATE_BUCKET`, `S3_PRIVATE_BUCKET` | Private bucket for originals on R2 / S3 (required there for uploads; see "Private originals"). Not used by Cloudinary. |
+| `ORIGINALS_STORAGE` | `r2`, `s3` or `cloudinary`: where new private originals go, independent of `STORAGE_BACKEND`. Unset = with the display images. See "Private originals". |
+| `R2_PRIVATE_BUCKET`, `S3_PRIVATE_BUCKET` | Private bucket for originals on R2 / S3. |
 | `ENVIRONMENT` | Becomes the key/folder prefix (`staging/...`, `production/...`). |
 
 With nothing configured the app boots normally and every upload answers `503`
@@ -55,18 +56,27 @@ so the admin can see the original, the 1600px copy and the preview. Artist avata
 
 - **Key:** `<environment>/originals/<32 random hex>.<jpg|png|webp>`, unrelated to the public
   keys. No URL is stored on the row, only provider, key, pixel size and byte size.
-- **Cloudinary:** a `raw` asset with delivery type `authenticated`. Raw means stored byte for
-  byte, no transformations or derived copies, and no megapixel limit; authenticated means it is
-  delivered only with a signature made from the API secret. Nothing to set up.
-- **R2 / S3:** a **separate private bucket** (`R2_PRIVATE_BUCKET` / `S3_PRIVATE_BUCKET`): no
-  custom domain, no `r2.dev`, no public-read policy, and the app's existing credentials need
-  Object Read, Write and Delete on it. A "private key" inside the public bucket would not be
-  private, so without this bucket (or if it names the public one) uploads answer 503.
-- **No fallback.** If the original cannot be stored, the whole upload fails and nothing is saved.
-- **Size limit.** Cloudinary Free accepts at most **10 MB per file** (images and raw;
-  https://cloudinary.com/pricing/compare-plans), while the app accepts 15 MB. A 10 to 15 MB file
-  is refused with 413 "Image is too large to store...". The app does not hard-code the number:
-  a plan with a higher limit (Plus: 20 MB) lifts it with no code change.
+- **Where:** `ORIGINALS_STORAGE`, which only decides where originals go; display images never
+  move because of it. Unset: the same provider as the display images (today Cloudinary).
+  The chosen setup (issue #121) is originals on **private Cloudflare R2**, display copies on
+  Cloudinary.
+- **R2 / S3:** a **private bucket** (`R2_PRIVATE_BUCKET` / `S3_PRIVATE_BUCKET`): no custom
+  domain, no `r2.dev`, no public-read policy. Needs only the account keys and that bucket; no
+  public bucket or base URL. A "private key" inside a public bucket would not be private, so
+  naming the public bucket is refused.
+- **Cloudinary:** a `raw` asset with delivery type `authenticated` (no transformations, no
+  megapixel limit, delivered only with a signature made from the API secret).
+- **No fallback.** If the original cannot be stored where configured (variables missing, storage
+  unreachable), the whole upload fails and nothing is saved anywhere. The admin panel says which
+  variables are needed; the API answers 503 or 502.
+- **Each row records its provider** (`original_storage_provider`). Downloads, deletes and the
+  backup use it, so changing the setting orphans nothing: originals already on Cloudinary stay
+  there and keep working while the Cloudinary variables are set, and R2 originals keep working
+  while the R2 variables are set, even with `ORIGINALS_STORAGE` unset again. Existing originals
+  are not moved.
+- **Size limit.** On R2 only the app's 15 MB limit applies. While originals go to Cloudinary
+  (unset), Cloudinary Free refuses files over **10 MB** (images and raw;
+  https://cloudinary.com/pricing/compare-plans): 413 "Image is too large to store...".
 - **Location data.** GPS values in EXIF and uncompressed XMP are overwritten in place (same file
   length, pixels and all other metadata untouched), so the file is "untouched" except for that.
   Not covered: compressed PNG text chunks, camera maker notes, place names typed into captions,
@@ -81,15 +91,53 @@ so the admin can see the original, the 1600px copy and the preview. Artist avata
   artwork delete, the deletion still happens, the row keeps the key and a warning is logged.
 - **Old images** have no original and show "Original not stored, re-upload to add it".
 
+### Owner setup: originals on R2
+
+Do not paste any key into GitHub or chat; type them only into Railway.
+
+1. Cloudflare dashboard > **R2 object storage**. If R2 is not active yet, activate it (it asks
+   for a payment method, also for the free tier).
+2. **Create bucket**, for example `canvico-originals-production`. Location **Automatic** (do not
+   choose a jurisdiction such as EU: those need a different endpoint, which the app does not
+   use), storage class **Standard**.
+3. Bucket > **Settings**: **Public Development URL (r2.dev) disabled**, **no Custom Domains**.
+   Both are off on a new bucket; leave them off.
+4. R2 **Overview** > Account Details > **Manage** next to API Tokens > **Create Account API
+   token**. Permission **Object Read & Write**, applied to **that bucket only**. Copy the
+   **Access Key ID** and **Secret Access Key** (the secret is shown once). The **Account ID** is
+   on the R2 overview page.
+5. Railway > backend service > **Variables**:
+
+   | Name | Value |
+   | --- | --- |
+   | `ORIGINALS_STORAGE` | `r2` |
+   | `R2_ACCOUNT_ID` | the account ID |
+   | `R2_ACCESS_KEY_ID` | from step 4 |
+   | `R2_SECRET_ACCESS_KEY` | from step 4 |
+   | `R2_PRIVATE_BUCKET` | the bucket name |
+   | `STORAGE_BACKEND` | `cloudinary` (keeps display images where they are) |
+
+   Do **not** add `R2_BUCKET` or `R2_PUBLIC_BASE_URL`. Keep the `CLOUDINARY_*` variables.
+6. Deploy, then check: upload a test image; **Original** on its admin card opens it; the object is
+   in the bucket under `production/originals/`; upload a file between 10 and 15 MB; delete the
+   test images and confirm the objects are gone.
+
+To go back, remove `ORIGINALS_STORAGE` (keep the R2 variables, or the originals already there
+cannot be read).
+
 ### Cost (estimates)
 
-A display pair is roughly 0.3 MB; a phone or camera original is typically 2 to 10 MB. With a 4 MB
-average, 1,000 images add about 4 GB of storage (today about 0.3 GB). Cloudinary Free has 25
-credits a month shared by storage, bandwidth and transformations, 1 credit = 1 GB of storage or of
-bandwidth: 1,000 such originals take about 4 credits, and about 6,000 would use the whole
-allowance with nothing left for delivery. Each admin download and **each run of the backup
-script** downloads originals again and counts as bandwidth (about 4 credits per run at 1,000
-images). Watch the dashboard.
+A display pair is roughly 0.3 MB; a phone or camera original is typically 2 to 10 MB.
+
+- **R2** (https://developers.cloudflare.com/r2/pricing/, checked 2026-12-26): **10 GB-month
+  free** (Standard class), **egress free**. Above that, Standard storage is $0.015 per GB-month,
+  rising to **$0.0185 from 2027-01-01** for new subscriptions; subscriptions started before then
+  keep $0.015 until 2027-03-15. At a 4 MB average, about 2,500 originals fit in the free tier,
+  and each further 1,000 cost about $0.07 a month. Admin downloads and backup runs cost no
+  bandwidth.
+- **Cloudinary** (originals already there, or while unset): Free has 25 credits a month shared by
+  storage, bandwidth and transformations (1 credit = 1 GB of storage or of bandwidth). 1,000
+  originals of 4 MB take about 4 credits, and **each backup run** downloads them again.
 
 ## Moving all images to another provider
 
@@ -279,7 +327,8 @@ Cloudflare R2 (only if images are moved to R2):
    keep working). Alternative: Rules > Hotlink Protection (toggle on, free plans included).
 3. Bucket listing: R2 does not list publicly; make sure no API token with "list" permission is
    shared and that the S3 API credentials are only on the backend.
-4. Originals go only to `R2_PRIVATE_BUCKET`, which has no custom domain and no public access.
+4. Originals go only to `R2_PRIVATE_BUCKET`, which has no custom domain and no public access
+   (setup: "Private originals").
 5. Create the private backup bucket (step 1) WITHOUT a custom domain and without public access,
    and give its token Object Read and Write on that bucket only.
 
@@ -460,8 +509,10 @@ Embedding takes about 0.1 seconds per 1600px image.
 
 ## Not verified against real services
 
-Private originals (authenticated raw upload, signed download, delete, the 10 MB refusal and its
-message, the private bucket) have only been exercised with fakes. After deploy: upload a test
+Private originals (the R2 private bucket with a bucket-scoped token, the authenticated raw upload
+and signed download on Cloudinary, delete, the 10 MB refusal and its message) have only been
+exercised with fakes. The R2 dashboard steps are taken from Cloudflare's documentation and have not
+been clicked through. After deploy: upload a test
 image, open **Original** in the admin, check that the same asset's unsigned
 `https://res.cloudinary.com/<cloud>/raw/authenticated/<key>` URL is refused, then delete the image
 and confirm the asset is gone from the Media Library.

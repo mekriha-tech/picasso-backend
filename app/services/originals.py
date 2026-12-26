@@ -4,6 +4,10 @@ The uploaded file is kept as it arrived, with one exception: EXIF and XMP GPS va
 overwritten in place (same length, no re-encode, pixels untouched). It is stored through the
 storage layer's private calls, under its own random key, and only the admin panel can read it.
 
+Where new originals go is ORIGINALS_STORAGE, independent of where display images go; unset means
+the same provider as the display images. Each row records its provider, which is what reads and
+deletes use, so changing the setting never orphans a file.
+
 The five `original_*` columns live on both `artwork_images` and `application_works`: an approved
 application photo shares its objects with the artwork image made from it.
 """
@@ -24,11 +28,57 @@ from app.models.artist_profile import ArtistProfile
 from app.models.artwork import Artwork
 from app.models.artwork_image import ArtworkImage
 from app.models.user import User
-from app.services.storage import ImageStorage, storage_delete_private, storage_for_provider
+from app.services import storage as storage_mod
+from app.services.storage import (
+    ImageStorage,
+    StorageError,
+    StorageNotConfiguredError,
+    StorageTooLargeError,
+    storage_delete_private,
+    storage_put_private,
+)
 
 logger = logging.getLogger(__name__)
 
 NOT_STORED = "Original not stored, re-upload to add it"
+STORE_FAILED = "Could not store the original file in private storage, so nothing was uploaded."
+
+_NEEDS = {
+    "r2": "R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_PRIVATE_BUCKET "
+          "(not the same bucket as R2_BUCKET)",
+    "s3": "S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and S3_PRIVATE_BUCKET (not the same bucket "
+          "as S3_BUCKET)",
+    "cloudinary": "CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET",
+}
+
+
+class OriginalsUnavailableError(StorageNotConfiguredError):
+    """The provider originals should go to is not fully configured. The message is for the
+    admin panel; the JSON API answers its usual 503."""
+
+
+def unavailable_message(provider: str) -> str:
+    return f"Original storage ({provider}) is not fully configured. It needs {_NEEDS.get(provider, 'its settings')}."
+
+
+def destination(display: ImageStorage) -> ImageStorage:
+    """Where this upload's original goes: ORIGINALS_STORAGE, else `display` (the provider the
+    public copies go to). Raises, before anything is stored, if it cannot be kept."""
+    storage = storage_mod.get_originals_storage() or display
+    if storage.private_configured:
+        return storage
+    message = unavailable_message(storage_mod.settings.ORIGINALS_STORAGE or display.provider)
+    logger.error("%s", message)
+    raise OriginalsUnavailableError(f"{message} So nothing was uploaded.")
+
+
+async def put(storage: ImageStorage, key: str, original: "Original") -> None:
+    try:
+        await storage_put_private(storage, key, original.data, original.content_type)
+    except StorageTooLargeError:
+        raise
+    except StorageError as exc:
+        raise StorageError(STORE_FAILED) from exc
 
 COLUMNS = (
     "original_storage_provider", "original_storage_key", "original_width_px",
@@ -186,19 +236,18 @@ def strip_location(data: bytes) -> bytes:
 
 # ---------- deleting and reading ----------
 
-def owner_of(row, storage: ImageStorage | None, resolve_storage=storage_for_provider) -> ImageStorage:
-    provider = row.original_storage_provider
-    if storage is not None and storage.provider == provider:
+def owner_of(provider: str, storage: ImageStorage | None = None, resolve=None) -> ImageStorage:
+    """Storage holding an original recorded as `provider`, whatever the settings say now."""
+    if storage is not None and storage.provider == provider and storage.private_configured:
         return storage
-    return resolve_storage(provider)
+    return (resolve or storage_mod.private_storage_for_provider)(provider)
 
 
 async def delete_for_image(
-    db: AsyncSession, storage: ImageStorage | None, image: ArtworkImage,
-    resolve_storage=storage_for_provider,
+    db: AsyncSession, storage: ImageStorage | None, image: ArtworkImage
 ) -> None:
     """Deletes the image's private original and clears it from every row that pointed at it.
-    Flushes nothing and commits nothing; a storage failure raises."""
+    Commits nothing; a storage failure raises."""
     key = image.original_storage_key
     if not key:
         return
@@ -208,7 +257,7 @@ async def delete_for_image(
         .limit(1)
     )
     if shared.first() is None:
-        owner = owner_of(image, storage, resolve_storage)
+        owner = owner_of(image.original_storage_provider, storage)
         if owner.owns_private(key):
             await storage_delete_private(owner, key)
         works = await db.execute(
@@ -219,16 +268,13 @@ async def delete_for_image(
     clear(image)
 
 
-async def purge_artwork(
-    db: AsyncSession, storage: ImageStorage | None, artwork_id,
-    resolve_storage=storage_for_provider,
-) -> None:
+async def purge_artwork(db: AsyncSession, storage: ImageStorage | None, artwork_id) -> None:
     """Best effort, after an artwork's deletion is committed. A row whose original could not be
     deleted keeps its key, so the object can still be found."""
     result = await db.execute(select(ArtworkImage).where(ArtworkImage.artwork_id == artwork_id))
     for image in result.scalars().all():
         try:
-            await delete_for_image(db, storage, image, resolve_storage)
+            await delete_for_image(db, storage, image)
         except Exception as exc:
             logger.warning(
                 "Could not delete the original of image %s (%s)", image.id, type(exc).__name__

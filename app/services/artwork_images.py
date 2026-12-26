@@ -34,7 +34,6 @@ from app.services.storage import (
     storage_delete_private,
     storage_for_provider,
     storage_put,
-    storage_put_private,
 )
 
 logger = logging.getLogger(__name__)
@@ -156,8 +155,10 @@ async def add_image(
     alt_text: str | None = None,
     owner_id: uuid.UUID | None = None,
 ) -> ArtworkImage:
-    if not storage.configured or not storage.private_configured:
+    if not storage.configured:
         raise StorageNotConfiguredError("Image storage is not configured.")
+
+    vault = originals.destination(storage)  # where the original goes
 
     # Decode, validate and re-encode before touching the DB lock or storage. CPU-bound, so it
     # runs in a worker thread. Raises InvalidImageError / ImageTooLargeError.
@@ -176,11 +177,11 @@ async def add_image(
         )
 
     full_key, preview_key = _random_key(storage), _random_key(storage)
-    original_key = originals.new_key(storage, original.ext)
+    original_key = originals.new_key(vault, original.ext)
     uploaded: list[str] = []
     try:
-        # Original first: it is the file most likely to be refused (size).
-        await storage_put_private(storage, original_key, original.data, original.content_type)
+        # Original first: if it cannot be kept, nothing else is uploaded.
+        await originals.put(vault, original_key, original)
         full_url = await storage_put(storage, full_key, processed.full, processed.content_type)
         uploaded.append(full_key)
         preview_url = await storage_put(
@@ -203,7 +204,7 @@ async def add_image(
             height_px=processed.height,
             protected_at=datetime.now(timezone.utc),
         )
-        originals.record(image, storage, original_key, original)
+        originals.record(image, vault, original_key, original)
         db.add(image)
         fingerprints.add_fingerprints(
             db, mark_id=processed.mark_id, phash=processed.phash, artwork_image_id=image.id,
@@ -214,12 +215,12 @@ async def add_image(
         await db.commit()
     except Exception as exc:
         await db.rollback()
-        # A failed upload may still have stored the file, so the original is always removed.
-        for remove, key in [(storage_delete_private, original_key)] + [
-            (storage_delete, key) for key in uploaded
+        # A failed upload may still have stored the original, so it is always removed.
+        for remove, store, key in [(storage_delete_private, vault, original_key)] + [
+            (storage_delete, storage, k) for k in uploaded
         ]:  # don't leave orphaned objects behind
             try:
-                await remove(storage, key)
+                await remove(store, key)
             except Exception:
                 logger.warning("Could not clean up orphaned object %s", key)
         if isinstance(exc, StorageTooLargeError):
@@ -266,7 +267,7 @@ async def delete_image(
                 # that key's public URL; anything else is left alone.
                 if key and owner.owns(key, url):
                     await storage_delete(owner, key)
-        await originals.delete_for_image(db, storage, target, resolve_storage)
+        await originals.delete_for_image(db, storage, target)
     except Exception:
         await db.rollback()
         raise
