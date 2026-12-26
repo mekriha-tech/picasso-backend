@@ -77,6 +77,7 @@ class ImageStorage(Protocol):
         objects) must never be deleted."""
 
     private_configured: bool
+    private_max_bytes: int | None  # largest original the provider accepts; None = no limit
 
     def put_private(self, key: str, data: bytes, content_type: str) -> None:
         """Store `data` where no public or guessable URL reaches it."""
@@ -90,6 +91,8 @@ class ImageStorage(Protocol):
 
 
 class _OwnsOriginals:
+    private_max_bytes: int | None = None
+
     def owns_private(self, key: str) -> bool:
         return key.startswith(f"{self.key_prefix}/originals/") and ".." not in key
 
@@ -99,6 +102,7 @@ class UnconfiguredStorage:
     provider = None
     key_prefix = ""
     identity = ""
+    private_max_bytes = None
 
     def owns(self, key: str, url: str | None) -> bool:
         raise StorageNotConfiguredError("Image storage is not configured.")
@@ -273,6 +277,7 @@ class CloudinaryStorage(_OwnsOriginals):
     configured = True
     provider = "cloudinary"
     private_configured = True
+    private_max_bytes = 10 * 1024 * 1024  # Cloudinary Free; larger originals are compressed
 
     def __init__(
         self,

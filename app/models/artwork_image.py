@@ -45,6 +45,7 @@ class ArtworkImage(Base):
     original_width_px: Mapped[int | None] = mapped_column(Integer)
     original_height_px: Mapped[int | None] = mapped_column(Integer)
     original_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    original_compressed_from_bytes: Mapped[int | None] = mapped_column(Integer)
 
     __table_args__ = (
         Index("one_primary_image_per_artwork", "artwork_id", unique=True, postgresql_where=text("is_primary")),
