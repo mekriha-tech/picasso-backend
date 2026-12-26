@@ -68,6 +68,8 @@ Multi-currency, shipping/logistics integration, artist payouts and commission ac
 - **10j.** Image protection (owner decision, issue #108). Nobody should get a print-quality, unmarked copy from the site; screenshots are not preventable, so every copy is marked and impractical. Public full derivative: long edge 1600px (`FULL_MAX_EDGE`), preview 800px, never upscaled. New artwork and application photos get a baked-in watermark ("(c) <Artist display name> . Canvico": faint diagonal repeat on the full image, small corner mark on the preview) and a minimal copyright tag (EXIF Copyright, XMP rights and web statement URL; no GPS, no camera data). `artwork_images.protected_at` marks images that carry it. Existing images are converted by `scripts/reprocess_images.py` (dry run by default, only after the private backup from `scripts/backup_images.py`; see `docs/STORAGE.md`). Avatars are not watermarked. VR flipbook galleries are vendor content and out of scope.
 - **10g.** Guests may open the first VR gallery only (owner decision, issue #96). "First" is the first published exhibition in the public list order (`sort_order`, then `created_at`, then id), so reordering rotates it. A logged-out visitor sees everything hung in that one (this replaces the 2026-11-22 teaser limit for it alone); every other gallery is `locked`: title, description and cover, but no tour URL and no artworks. Signed-in users see all. Non-public works and artists (rule 10f, deactivation) stay hidden in every gallery. Enforced on the server.
 
+- **10m.** Subject and series (owner request, issue #126). `artworks.subject` is optional, one of a fixed list (Landscape, Nature, Portrait, Figurative, Abstract, Still life, Cityscape, Spiritual, Other), separate from `category`; the catalogue filters by it (login needed, like `category`) and `/artworks/subjects` counts public works per value. `artworks.series` is optional free text (max 100), one spelling per artist, matched case-insensitively; the artwork page shows up to 12 other public works of the same artist and series in the default order (guests only teaser works). The artist sets both like `category` (locked in review and once approved); an admin sets them any time. No re-review.
+
 **Auctions**
 11. `starts_at < ends_at`. `reserve_price > 0`.
 12. Minimum next bid = `max(current_highest, starting_price) + bid_increment`. Default increment ₹500, per-auction override.
@@ -215,6 +217,8 @@ CREATE TABLE artworks (
   width_cm        NUMERIC(8,2),            -- optional structured form, for filtering
   height_cm       NUMERIC(8,2),
   category        TEXT,                    -- painting / drawing / mixed media / photography
+  subject         TEXT,                    -- what it depicts, fixed list (rule 10m)
+  series          TEXT,                    -- artist's series name, max 100 (rule 10m)
   listing_type    listing_type NOT NULL DEFAULT 'display',
   status          artwork_status NOT NULL DEFAULT 'draft',
   price           NUMERIC(12,2),           -- required when listing_type='sale'
@@ -234,6 +238,8 @@ CREATE TABLE artworks (
   submitted_at    TIMESTAMPTZ,             -- when it entered the review queue
   display_priority SMALLINT NOT NULL DEFAULT 0, -- admin display order, -100..100 (rule 10i)
   CONSTRAINT artworks_display_priority_range CHECK (display_priority BETWEEN -100 AND 100),
+  CONSTRAINT artworks_subject_values CHECK (subject IN ('Landscape','Nature','Portrait','Figurative',
+    'Abstract','Still life','Cityscape','Spiritual','Other')),
   CONSTRAINT sale_needs_price CHECK (listing_type <> 'sale' OR price IS NOT NULL),
   CONSTRAINT display_has_no_price CHECK (listing_type <> 'display' OR price IS NULL)
 );
@@ -629,8 +635,9 @@ The `user` object returned by register, login, google and password change/set, a
 ### 4.2 Public catalogue
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/artworks` | Filters: `listing_type`, `category`, `artist_id`, `min_price`, `max_price`, `tier=master\|emerging`, `q`, `sort=newest\|price_asc\|price_desc\|ending_soon`. Only `status IN ('published','reserved','sold')` |
-| GET | `/artworks/{slug}` | Full detail incl. images, artist summary, and embedded auction (current bid, bid count, `ends_at`) |
+| GET | `/artworks` | Filters: `listing_type`, `category`, `subject` (rule 10m), `artist_id`, `min_price`, `max_price`, `tier=master\|emerging`, `q`, `sort=newest\|price_asc\|price_desc\|ending_soon`. Only `status IN ('published','reserved','sold')` |
+| GET | `/artworks/{slug}` | Full detail incl. images, artist summary, and embedded auction (current bid, bid count, `ends_at`); `subject`, `series`, `series_artworks` (rule 10m) |
+| GET | `/artworks/subjects` | All subjects with public work counts (rule 10m) |
 | GET | `/artworks/featured` | Powers the home page: returns `{sale: [...3], auction: [...3], display: [...3]}` in one call |
 | GET | `/artists` · `/artists/{slug}` | Artist directory and profile with their published works. Only publicly visible artists (rule 10f); others are absent / `404`. Both include the artist's nullable `avatar_url` and effective `tier` (rule 10h); `/artists` takes `tier=master\|emerging` |
 | GET | `/exhibitions` · `/exhibitions/{slug}` | VR gallery listings. Each gallery has a `viewer_kind` (`vendor_embed` returns `vr_tour_url`; `first_party` returns `artworks[]` ordered by `wall_position`, and the frontend builds buy links from artwork `slug`). Ordered by `sort_order`. Guests may open only the first published gallery, in full; the others are returned `locked` (rule 10g). Detail in `docs/API_REFERENCE.md` |
@@ -700,6 +707,7 @@ One answer per question; a follow-up is a new question.
 | --- | --- | --- |
 | GET | `/studio/overview` | Stat cards + recent activity in one call |
 | GET | `/studio/artworks?listing_type=` | My Artworks, with filter chips |
+| GET | `/studio/series` | The artist's own series names (rule 10m) |
 | POST | `/studio/artworks` | Create (draft, `display`, no price) |
 | GET | `/studio/artworks/{id}` | One of my artworks with all editable fields (edit form), plus `approved` and `review_note` |
 | PATCH | `/studio/artworks/{id}` | Edit. `price` and `listing_type` are admin-only (422, rule 10b). 409 while in review (10c); approved works: description only (10d) |

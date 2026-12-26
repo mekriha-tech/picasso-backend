@@ -29,6 +29,8 @@ class StudioArtworkOut(StudioArtworkCard):
     width_cm: str | None
     height_cm: str | None
     category: str | None
+    subject: str | None
+    series: str | None
     price: str | None
     sold: bool
     updated_at: datetime
@@ -37,6 +39,10 @@ class StudioArtworkOut(StudioArtworkCard):
 class StudioArtworkPage(BaseModel):
     items: list[StudioArtworkCard]
     next_cursor: str | None
+
+
+class StudioSeriesOut(BaseModel):
+    items: list[str]
 
 
 class StudioStatusCounts(BaseModel):
@@ -82,6 +88,8 @@ class StudioArtworkWrite(BaseModel):
     width_cm: str | None = None
     height_cm: str | None = None
     category: str | None = None
+    subject: str | None = None
+    series: str | None = None
     listing_type: str | None = None
     price: str | None = None
 

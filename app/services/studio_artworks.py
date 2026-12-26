@@ -38,6 +38,7 @@ RECENT_LIMIT = 5
 # dropped.
 EDITABLE_FIELDS = (
     "title", "description", "year", "medium", "dimensions", "width_cm", "height_cm", "category",
+    "subject", "series",
 )
 DECIMAL_FIELDS = ("width_cm", "height_cm")
 
@@ -102,6 +103,8 @@ async def detail_view(db: AsyncSession, artwork: Artwork) -> dict:
         "width_cm": _money(artwork.width_cm),
         "height_cm": _money(artwork.height_cm),
         "category": artwork.category,
+        "subject": artwork.subject,
+        "series": artwork.series,
         "price": _money(artwork.price),
         "sold": artwork.sold,
         "updated_at": artwork.updated_at,

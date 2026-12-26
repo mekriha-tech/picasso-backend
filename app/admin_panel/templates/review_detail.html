@@ -21,7 +21,8 @@
   <table>
     {% for label, value in [("Year", values.year), ("Medium", values.medium), ("Dimensions", values.dimensions),
                            ("Width (cm)", values.width_cm), ("Height (cm)", values.height_cm),
-                           ("Category", values.category), ("Description", values.description)] %}
+                           ("Category", values.category), ("Subject", values.subject),
+                           ("Series", values.series), ("Description", values.description)] %}
       <tr><th>{{ label }}</th><td style="white-space: pre-wrap">{{ value }}</td></tr>
     {% endfor %}
   </table>

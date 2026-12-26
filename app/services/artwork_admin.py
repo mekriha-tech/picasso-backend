@@ -11,8 +11,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.artist_profile import ArtistProfile
-from app.models.artwork import Artwork, ArtworkStatus, ListingType
+from app.models.artwork import ARTWORK_SUBJECTS, Artwork, ArtworkStatus, ListingType
 from app.services import originals, quote_state
+from app.services import series as series_service
 from app.services.artworks import (
     PUBLIC_ARTWORK_STATUSES,
     apply_status,
@@ -91,6 +92,48 @@ def parse_sale_price(value: str) -> Decimal | None:
     return price
 
 
+SUBJECT_ERROR = "Choose a subject from the list."
+MAX_SERIES_LENGTH = 100
+
+
+async def _clean_tags(
+    db: AsyncSession, raw: dict, artist_id: uuid.UUID | None, own_id: uuid.UUID | None,
+    errors: dict,
+) -> dict:
+    """Subject and series (issue #126). Only what `raw` carries is returned: a form, CSV or
+    request without them must not reset them. Blank clears."""
+    clean: dict = {}
+    if "subject" in raw:
+        subject = _text(raw, "subject")
+        if subject is not None and subject not in ARTWORK_SUBJECTS:
+            errors["subject"] = SUBJECT_ERROR
+        clean["subject"] = subject
+    if "series" in raw:
+        name = _text(raw, "series")
+        if name is not None and len(name) > MAX_SERIES_LENGTH:
+            errors["series"] = f"This can be at most {MAX_SERIES_LENGTH} characters."
+        elif name is not None and artist_id is not None:
+            name = await series_service.canonical(db, artist_id, name, own_id)
+        clean["series"] = name
+    return clean
+
+
+async def set_tags(db: AsyncSession, artwork: Artwork, raw: dict) -> Artwork:
+    """Changes only subject and series (the admin list's quick tagging), so a work that would
+    fail the full edit form's checks can still be tagged."""
+    await lock_current(db, artwork)
+    errors: dict[str, str] = {}
+    clean = await _clean_tags(db, raw, artwork.artist_id, artwork.id, errors)
+    if errors:
+        await db.rollback()
+        raise ArtworkValidationError(errors)
+    for key, value in clean.items():
+        setattr(artwork, key, value)
+    await db.commit()
+    await db.refresh(artwork)
+    return artwork
+
+
 def form_values(artwork: Artwork) -> dict[str, str]:
     """An artwork's editable fields as the strings `clean_artwork_form` accepts."""
 
@@ -106,6 +149,8 @@ def form_values(artwork: Artwork) -> dict[str, str]:
         "width_cm": s(artwork.width_cm),
         "height_cm": s(artwork.height_cm),
         "category": s(artwork.category),
+        "subject": s(artwork.subject),
+        "series": s(artwork.series),
         "listing_type": artwork.listing_type.value,
         "price": s(artwork.price),
         "description": s(artwork.description),
@@ -206,10 +251,18 @@ async def clean_artwork_form(db: AsyncSession, raw: dict, existing: Artwork | No
     if "display_priority" in raw:
         clean["display_priority"] = parse_display_priority(raw.get("display_priority"), errors)
 
+    clean.update(await _clean_tags(
+        db, raw, clean.get("artist_id"), existing.id if existing else None, errors
+    ))
+
     if errors:
         raise ArtworkValidationError(errors)
     clean["listing_type"] = ListingType(listing)
     return clean
+
+
+# Paths under /artworks/ that would shadow a work with the same slug.
+RESERVED_SLUGS = {"featured", "subjects"}
 
 
 async def _free_slug(db: AsyncSession, title: str, own_id: uuid.UUID | None = None) -> str:
@@ -217,7 +270,8 @@ async def _free_slug(db: AsyncSession, title: str, own_id: uuid.UUID | None = No
     query = select(Artwork.slug).where(Artwork.slug.like(f"{slugify(title)}%"))
     if own_id is not None:
         query = query.where(Artwork.id != own_id)
-    return generate_unique_slug(title, set((await db.execute(query)).scalars().all()))
+    taken = set((await db.execute(query)).scalars().all())
+    return generate_unique_slug(title, taken | RESERVED_SLUGS)
 
 
 async def stage_draft(

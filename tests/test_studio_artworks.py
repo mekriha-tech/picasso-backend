@@ -29,7 +29,7 @@ CARD_KEYS = {"id", "title", "slug", "listing_type", "status", "primary_image_url
              "primary_preview_url", "created_at", "review_note", "approved"}
 DETAIL_KEYS = {
     "id", "slug", "title", "description", "year", "medium", "dimensions", "width_cm",
-    "height_cm", "category", "listing_type", "price", "status", "sold", "primary_image_url",
+    "height_cm", "category", "subject", "series", "listing_type", "price", "status", "sold", "primary_image_url",
     "primary_preview_url", "created_at", "updated_at", "review_note", "approved",
 }
 LOCKED = (

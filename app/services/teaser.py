@@ -13,17 +13,18 @@ LOGIN_REQUIRED_MESSAGE = "Log in to see more of the gallery."
 
 
 def anonymous_artwork_list_violation(
-    *, category, artist_id, min_price, max_price, q, sort, cursor
+    *, category, subject=None, artist_id, min_price, max_price, q, sort, cursor
 ) -> str | None:
     """Returns the 401 message if an anonymous caller asked for more than the teaser.
 
     Allowed for anonymous callers: the default listing (newest first), optionally narrowed
     by listing_type. Everything that could be used to walk the whole catalogue - paging,
-    searching, other sorts, price/category/artist filters - needs a login.
+    searching, other sorts, price/category/subject/artist filters - needs a login.
     """
     if (
         cursor is not None
         or category is not None
+        or subject is not None
         or artist_id is not None
         or min_price is not None
         or max_price is not None

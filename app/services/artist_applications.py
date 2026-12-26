@@ -18,6 +18,7 @@ from app.models.artwork import Artwork, ListingType, ArtworkStatus
 from app.models.artwork_image import ArtworkImage
 from app.services import fingerprints, image_processing, licence, originals
 from app.services import notifications as notifications_service
+from app.services.artwork_admin import RESERVED_SLUGS
 from app.services.slugs import generate_unique_slug
 from app.services.storage import (
     ImageStorage,
@@ -450,7 +451,7 @@ async def approve_application(db: AsyncSession, application: ArtistApplication, 
     await db.flush()
 
     artwork_slugs_result = await db.execute(select(Artwork.slug))
-    existing_artwork_slugs = {row[0] for row in artwork_slugs_result.all()}
+    existing_artwork_slugs = {row[0] for row in artwork_slugs_result.all()} | RESERVED_SLUGS
 
     for work in works:
         title = work.title or "Untitled"

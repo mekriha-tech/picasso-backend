@@ -10,13 +10,14 @@ from app.admin_panel.auth import get_session_admin_user
 from app.admin_panel.csrf import verify_csrf
 from app.admin_panel.templates import templates
 from app.db.session import get_db
-from app.models.artwork import ArtworkStatus, ListingType
+from app.models.artwork import ARTWORK_SUBJECTS, ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
 from app.models.user import User
-from app.services import artwork_admin, artwork_review
+from app.services import artwork_admin, artwork_review, bulk_artworks
 from app.services import artwork_images as images_service
 from app.services import artworks as artworks_service
 from app.services import image_processing, originals
+from app.services import series as series_service
 from app.services.storage import (
     ImageStorage,
     StorageError,
@@ -28,7 +29,7 @@ router = APIRouter()
 
 FORM_FIELDS = (
     "artist_id", "title", "year", "medium", "dimensions", "width_cm", "height_cm",
-    "category", "listing_type", "price", "description", "display_priority",
+    "category", "subject", "series", "listing_type", "price", "description", "display_priority",
 )
 LISTING_TYPES = [t.value for t in ListingType]
 
@@ -96,6 +97,8 @@ async def _render_form(
             "images": images,
             "statuses": [s.value for s in ArtworkStatus],
             "listing_types": listing_types,
+            "subjects": ARTWORK_SUBJECTS,
+            "series_by_artist": await series_service.all_series(db),
             "storage_configured": storage.configured,
         },
         status_code=status_code,
@@ -104,7 +107,12 @@ async def _render_form(
 
 async def _form_values(request: Request) -> dict:
     form = await request.form()
-    return {name: str(form.get(name) or "") for name in FORM_FIELDS}
+    return {
+        name: str(form.get(name) or "")
+        for name in FORM_FIELDS
+        # Never reset by a form that doesn't send them.
+        if name in form or name not in bulk_artworks.KEEP_IF_NOT_SENT
+    }
 
 
 @router.get("/artworks")
@@ -139,6 +147,8 @@ async def artworks_list(
             "pinned_only": pinned_only,
             "by_priority": by_priority,
             "statuses": [s.value for s in ArtworkStatus],
+            "subjects": ARTWORK_SUBJECTS,
+            "series_by_artist": await series_service.all_series(db),
             "error": error,
             "notice": notice,
         },
@@ -258,6 +268,29 @@ async def artwork_delete(
     except artwork_admin.ArtworkNotDeletableError as exc:
         return _redirect(f"/admin/artworks/{artwork_id}/delete", error=str(exc))
     return _redirect("/admin/artworks", notice=f"Deleted {title}.")
+
+
+@router.post("/artworks/{artwork_id}/tags", dependencies=[Depends(verify_csrf)])
+async def artwork_tags(
+    request: Request,
+    artwork_id: uuid.UUID,
+    admin: User = Depends(get_session_admin_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Quick tagging from the artworks list: subject and series only."""
+    artwork = await artworks_service.get_artwork_by_id(db, artwork_id)
+    if artwork is None:
+        return _redirect("/admin/artworks", error="Artwork not found.")
+    title = artwork.title
+    form = await request.form()
+    values = {n: str(form.get(n) or "") for n in bulk_artworks.KEEP_IF_NOT_SENT if n in form}
+    try:
+        await artwork_admin.set_tags(db, artwork, values)
+    except artworks_service.ArtworkGoneError:
+        return _redirect("/admin/artworks", error="Artwork not found.")
+    except artwork_admin.ArtworkValidationError as exc:
+        return _redirect("/admin/artworks", error=str(exc))
+    return _redirect("/admin/artworks", notice=f"Saved subject and series for {title}.")
 
 
 @router.post("/artworks/{artwork_id}/status", dependencies=[Depends(verify_csrf)])

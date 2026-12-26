@@ -15,11 +15,13 @@ from app.schemas.studio import (
     StudioArtworkPage,
     StudioArtworkWrite,
     StudioOverviewOut,
+    StudioSeriesOut,
     StudioUploadOut,
 )
 from app.services import artwork_admin, image_processing
 from app.services import artwork_images as images_service
 from app.services import artworks as artworks_service
+from app.services import series as series_service
 from app.services import studio_artworks as studio
 from app.services.storage import (
     ImageStorage,
@@ -70,6 +72,14 @@ async def studio_overview(
     db: AsyncSession = Depends(get_db),
 ):
     return await studio.overview(db, artist.profile.id)
+
+
+@router.get("/studio/series", response_model=StudioSeriesOut)
+async def list_my_series(
+    artist: ApprovedArtist = Depends(require_approved_artist),
+    db: AsyncSession = Depends(get_db),
+):
+    return {"items": await series_service.artist_series(db, artist.profile.id)}
 
 
 @router.get("/studio/artworks", response_model=StudioArtworkPage)

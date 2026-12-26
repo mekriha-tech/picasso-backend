@@ -42,12 +42,25 @@ class ArtworkDetailOut(ArtworkCardOut):
     width_cm: str | None
     height_cm: str | None
     category: str | None
+    subject: str | None
+    series: str | None
+    # Other works of the same artist's series (at most 12), [] when there is no series.
+    series_artworks: list[ArtworkCardOut]
     view_count: int
     images: list[ArtworkImageOut]
     # Only for a signed-in buyer who has a live pending order for this work (false/null otherwise,
     # always for anonymous callers): lets "Buy now" resume instead of showing "Reserved".
     reserved_by_me: bool = False
     pending_order_id: uuid.UUID | None = None
+
+
+class SubjectCountOut(BaseModel):
+    value: str
+    count: int
+
+
+class SubjectCountsOut(BaseModel):
+    items: list[SubjectCountOut]
 
 
 class PaginatedArtworksOut(BaseModel):

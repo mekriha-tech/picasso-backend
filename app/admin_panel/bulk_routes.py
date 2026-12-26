@@ -20,9 +20,10 @@ from app.admin_panel.auth import get_session_admin_user
 from app.admin_panel.csrf import check_csrf
 from app.admin_panel.templates import templates
 from app.db.session import get_db
-from app.models.artwork import ListingType
+from app.models.artwork import ARTWORK_SUBJECTS, ListingType
 from app.models.user import User
 from app.services import artwork_admin, artwork_csv, bulk_artworks, image_processing
+from app.services import series as series_service
 from app.services.storage import ImageStorage, get_image_storage
 
 router = APIRouter()
@@ -161,6 +162,8 @@ async def _review_page(request, db, artist_id, artist_name, results=()):
         request, "bulk_review.html", artist_id, artist_name,
         422 if summary and summary["failed"] else 200,
         rows=rows, summary=summary,
+        subjects=ARTWORK_SUBJECTS,
+        series_names=await series_service.artist_series(db, artist_id),
         other_errors=[e for r in results if r.artwork_id not in shown for e in r.errors],
         # Auctions are not built yet (PRD rule 8).
         listing_types=[t.value for t in ListingType if t != ListingType.auction],
@@ -196,6 +199,7 @@ async def bulk_review_save(
             values = {
                 field: str(form.get(f"{raw_id}-{field}") or "").replace("\r\n", "\n")
                 for field in bulk_artworks.GRID_FIELDS
+                if f"{raw_id}-{field}" in form or field not in bulk_artworks.KEEP_IF_NOT_SENT
             }
             rows.append((raw_id, values, bool(form.get(f"{raw_id}-publish"))))
         results = await bulk_artworks.save_review_rows(db, artist_profile_id, rows)

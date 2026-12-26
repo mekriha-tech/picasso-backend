@@ -50,6 +50,26 @@
       <input type="text" name="category" value="{{ values.category }}" maxlength="100" placeholder="painting, drawing, mixed media, photography">
       {% if errors.category %}<span class="field-error">{{ errors.category }}</span>{% endif %}
     </label>
+    <label>Subject
+      <select name="subject">
+        <option value="">Not set</option>
+        {% for s in subjects %}
+          <option value="{{ s }}" {% if values.subject == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+      {% if errors.subject %}<span class="field-error">{{ errors.subject }}</span>{% endif %}
+    </label>
+    <label>Series
+      <input type="text" name="series" value="{{ values.series }}" maxlength="100" list="series-names" autocomplete="off">
+      {% if errors.series %}<span class="field-error">{{ errors.series }}</span>{% endif %}
+      <small class="hint">Works by the same artist with the same series name are shown together.</small>
+    </label>
+    <datalist id="series-names">
+      {# the chosen artist's names; before an artist is chosen, everyone's, labelled #}
+      {% for artist_id, artist_name in artists if not values.artist_id or values.artist_id == artist_id|string %}
+        {% for name in series_by_artist.get(artist_id, []) %}<option value="{{ name }}">{% if not values.artist_id %}{{ artist_name }}{% endif %}</option>{% endfor %}
+      {% endfor %}
+    </datalist>
     <label>Listing type
       <select name="listing_type">
         {% for lt in listing_types %}
