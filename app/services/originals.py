@@ -244,7 +244,7 @@ def owner_of(provider: str, storage: ImageStorage | None = None, resolve=None) -
 
 
 async def delete_for_image(
-    db: AsyncSession, storage: ImageStorage | None, image: ArtworkImage
+    db: AsyncSession, storage: ImageStorage | None, image: ArtworkImage, resolve=None
 ) -> None:
     """Deletes the image's private original and clears it from every row that pointed at it.
     Commits nothing; a storage failure raises."""
@@ -257,7 +257,7 @@ async def delete_for_image(
         .limit(1)
     )
     if shared.first() is None:
-        owner = owner_of(image.original_storage_provider, storage)
+        owner = owner_of(image.original_storage_provider, storage, resolve)
         if owner.owns_private(key):
             await storage_delete_private(owner, key)
         works = await db.execute(

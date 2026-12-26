@@ -235,7 +235,7 @@ async def delete_image(
     storage: ImageStorage,
     artwork_id: uuid.UUID,
     image_id: uuid.UUID,
-    resolve_storage=storage_for_provider,
+    resolve_storage=None,
     owner_id: uuid.UUID | None = None,
 ) -> None:
     artwork = await _lock_for_photos(db, artwork_id, owner_id)
@@ -258,7 +258,7 @@ async def delete_image(
         # uploads currently go to (STORAGE_BACKEND can change). NULL provider = external URL.
         holder = target.storage_provider
         if holder:
-            owner = storage if storage.provider == holder else resolve_storage(holder)
+            owner = storage if storage.provider == holder else (resolve_storage or storage_for_provider)(holder)
             for key, url in (
                 (target.storage_key, target.url),
                 (target.preview_storage_key, target.preview_url),
@@ -267,7 +267,7 @@ async def delete_image(
                 # that key's public URL; anything else is left alone.
                 if key and owner.owns(key, url):
                     await storage_delete(owner, key)
-        await originals.delete_for_image(db, storage, target)
+        await originals.delete_for_image(db, storage, target, resolve_storage)
     except Exception:
         await db.rollback()
         raise
