@@ -1,6 +1,9 @@
-"""Private original uploads (issue #120). In-memory storage and fake SDK clients only."""
+"""Private original uploads (issue #120). In-memory storage and fake SDK clients only.
+
+The hybrid the owner chose: display copies on Cloudinary (`store`), originals on R2 (`vault`)."""
 import io
 import json
+import random
 import re
 import uuid
 import zlib
@@ -13,6 +16,7 @@ from PIL import Image
 from sqlalchemy import select
 
 from app.admin_panel.auth import get_session_admin_user
+from app.core.config import settings
 from app.core.security import get_password_hash
 from app.db.session import get_db
 from app.main import app
@@ -24,6 +28,7 @@ from app.models.artwork_image import ArtworkImage
 from app.models.user import User
 from app.services import artist_applications, artwork_admin, image_processing, originals
 from app.services import artwork_images as svc
+from app.services import storage as storage_mod
 from app.services.image_backup import LocalDirTarget, backup_images
 from app.services.image_migration import Fetched
 from app.services.storage import (
@@ -57,7 +62,19 @@ def rows(h, model):
 
 @pytest.fixture
 def store():
-    return InMemoryStorage()
+    return InMemoryStorage(provider="cloudinary")
+
+
+@pytest.fixture(autouse=True)
+def vault(monkeypatch, store):
+    """ORIGINALS_STORAGE=r2, on a second store."""
+    vault = InMemoryStorage(provider="r2", base="https://never-public.test")
+    monkeypatch.setattr(settings, "ORIGINALS_STORAGE", "r2")
+    monkeypatch.setattr(
+        storage_mod, "private_storage_for_provider",
+        lambda provider: {"r2": vault, "cloudinary": store}[provider],
+    )
+    return vault
 
 
 @pytest.fixture
@@ -105,51 +122,51 @@ def original_url(aid, image_id):
 
 # ---------- storing ----------
 
-def test_upload_stores_the_untouched_original_privately(harness, store):
+def test_upload_stores_the_untouched_original_privately(harness, store, vault):
     aid = setup_artwork(harness)
     data = make_image_bytes("PNG", size=(2000, 1200))
     img = add(harness, store, aid, data)
 
     assert img.original_storage_key.startswith("staging/originals/")
     assert img.original_storage_key.endswith(".png")
-    assert store.private_objects == {img.original_storage_key: (data, "image/png")}
+    assert vault.private_objects == {img.original_storage_key: (data, "image/png")}
     assert img.original_storage_provider == "r2"
     assert (img.original_width_px, img.original_height_px) == (2000, 1200)
     assert img.original_size_bytes == len(data)
     # never among the public objects, and not derivable from the public keys
-    assert img.original_storage_key not in store.objects
+    assert store.private_objects == {} and img.original_storage_key not in store.objects
     name = img.original_storage_key.rsplit("/", 1)[1].split(".")[0]
     assert name not in img.url and name not in img.preview_url
 
 
-def test_failed_original_upload_leaves_nothing(harness, store):
+def test_failed_original_upload_leaves_nothing(harness, store, vault):
     aid = setup_artwork(harness)
-    store.fail_private = True
+    vault.fail_private = True
     with pytest.raises(StorageError):
         add(harness, store, aid)
-    assert store.objects == {} and store.private_objects == {}
+    assert store.objects == {} and vault.private_objects == {}
     assert images(harness, aid) == []
 
 
-def test_failed_derivative_upload_removes_the_original(harness):
+def test_failed_derivative_upload_removes_the_original(harness, vault):
     aid = setup_artwork(harness)
     store = InMemoryStorage(fail_put_after=1)
     with pytest.raises(StorageError):
         add(harness, store, aid)
-    assert store.objects == {} and store.private_objects == {}
+    assert store.objects == {} and vault.private_objects == {}
     assert images(harness, aid) == []
 
 
-def test_file_too_large_for_the_provider_is_a_413_error(harness, store):
+def test_file_too_large_for_the_provider_is_a_413_error(harness, store, vault):
     aid = setup_artwork(harness)
-    store.private_limit = 10
+    vault.private_limit = 10
     with pytest.raises(image_processing.ImageTooLargeError) as e:
         add(harness, store, aid)
     assert "Image storage accepts files up to" in str(e.value)
-    assert store.objects == {} and store.private_objects == {}
+    assert store.objects == {} and vault.private_objects == {}
 
 
-def test_bulk_upload_stores_originals(harness, store):
+def test_bulk_upload_stores_originals(harness, store, vault):
     from app.services import bulk_artworks
 
     artist = harness.make_artist("Bulk Artist")
@@ -160,7 +177,7 @@ def test_bulk_upload_stores_originals(harness, store):
             return await bulk_artworks.upload_photo(s, store, artist, "a.jpg", data, set())
 
     assert harness.run(go()).outcome == "created"
-    assert [d for d, _ in store.private_objects.values()] == [data]
+    assert [d for d, _ in vault.private_objects.values()] == [data]
 
 
 # ---------- location data ----------
@@ -209,9 +226,9 @@ def test_damaged_metadata_does_not_break_the_upload():
     assert originals.strip_location(data) == data
 
 
-def test_stored_original_has_no_gps(harness, store):
+def test_stored_original_has_no_gps(harness, store, vault):
     add(harness, store, setup_artwork(harness), gps_image("JPEG"))
-    [(data, _)] = store.private_objects.values()
+    [(data, _)] = vault.private_objects.values()
     assert not Image.open(io.BytesIO(data)).getexif().get_ifd(0x8825)
 
 
@@ -281,7 +298,7 @@ def test_anonymous_and_non_admin_are_refused(harness, store, client):
     assert rows(harness, AdminAuditLog) == []
 
 
-def test_admin_downloads_the_original_and_it_is_logged(harness, store, client, caplog):
+def test_admin_downloads_the_original_and_it_is_logged(harness, store, client, caplog, vault):
     aid = setup_artwork(harness)
     data = make_image_bytes("JPEG", size=(1800, 900))
     img = add(harness, store, aid, data)
@@ -334,7 +351,7 @@ def test_download_needs_the_matching_artwork(harness, store, client):
 
 # ---------- deleting ----------
 
-def test_deleting_an_image_deletes_its_original(harness, store):
+def test_deleting_an_image_deletes_its_original(harness, store, vault):
     aid = setup_artwork(harness)
     keep, gone = add(harness, store, aid), add(harness, store, aid)
 
@@ -343,10 +360,10 @@ def test_deleting_an_image_deletes_its_original(harness, store):
             await svc.delete_image(s, store, aid, gone.id)
 
     harness.run(go())
-    assert list(store.private_objects) == [keep.original_storage_key]
+    assert list(vault.private_objects) == [keep.original_storage_key]
 
 
-def test_deleting_an_artwork_deletes_its_originals_only(harness, store):
+def test_deleting_an_artwork_deletes_its_originals_only(harness, store, vault):
     aid = setup_artwork(harness)
     img = add(harness, store, aid)
 
@@ -355,16 +372,16 @@ def test_deleting_an_artwork_deletes_its_originals_only(harness, store):
             await artwork_admin.delete_artwork(s, await s.get(Artwork, aid), store)
 
     harness.run(go())
-    assert store.private_objects == {}
+    assert vault.private_objects == {}
     assert len(store.objects) == 2  # soft delete keeps the display copies, as before
     [row] = rows(harness, ArtworkImage)
     assert row.id == img.id and row.original_storage_key is None
 
 
-def test_a_storage_failure_does_not_block_artwork_deletion(harness, store):
+def test_a_storage_failure_does_not_block_artwork_deletion(harness, store, vault):
     aid = setup_artwork(harness)
     img = add(harness, store, aid)
-    store.fail_private_delete = True
+    vault.fail_private_delete = True
 
     async def go():
         async with harness.session() as s:
@@ -409,28 +426,28 @@ def upload_work(h, store, app_id, slot=0):
     )
 
 
-def test_application_photo_replace_and_clear_remove_the_original(harness, store):
+def test_application_photo_replace_and_clear_remove_the_original(harness, store, vault):
     app_id = draft_application(harness)
     first = upload_work(harness, store, app_id)
-    assert list(store.private_objects) == [first.original_storage_key]
+    assert list(vault.private_objects) == [first.original_storage_key]
     second = upload_work(harness, store, app_id)
-    assert list(store.private_objects) == [second.original_storage_key]
+    assert list(vault.private_objects) == [second.original_storage_key]
     with_application(
         harness, app_id,
         lambda s, a: artist_applications.clear_application_work(s, a, 0, store),
     )
-    assert store.private_objects == {} and store.objects == {}
+    assert vault.private_objects == {} and store.objects == {}
 
 
-def test_failed_application_original_upload_leaves_nothing(harness, store):
+def test_failed_application_original_upload_leaves_nothing(harness, store, vault):
     app_id = draft_application(harness)
-    store.fail_private = True
+    vault.fail_private = True
     with pytest.raises(StorageError):
         upload_work(harness, store, app_id)
     assert store.objects == {} and rows(harness, ApplicationWork) == []
 
 
-def test_approval_shares_the_original_and_image_delete_clears_it(harness, store):
+def test_approval_shares_the_original_and_image_delete_clears_it(harness, store, vault):
     app_id = draft_application(harness)
     work = upload_work(harness, store, app_id)
     admin = mk_user(harness, is_admin=True)
@@ -449,11 +466,11 @@ def test_approval_shares_the_original_and_image_delete_clears_it(harness, store)
         await svc.delete_image(s, store, image.artwork_id, image.id)
 
     with_application(harness, app_id, delete)
-    assert store.private_objects == {}
+    assert vault.private_objects == {}
     assert rows(harness, ApplicationWork)[0].original_storage_key is None
 
 
-def test_rejecting_an_application_removes_originals(harness, store):
+def test_rejecting_an_application_removes_originals(harness, store, vault):
     app_id = draft_application(harness)
     upload_work(harness, store, app_id)
     admin = mk_user(harness, is_admin=True)
@@ -464,13 +481,13 @@ def test_rejecting_an_application_removes_originals(harness, store):
         await artist_applications.reject_application(s, a, admin, "no", storage=store)
 
     with_application(harness, app_id, reject)
-    assert store.private_objects == {}
+    assert vault.private_objects == {}
     assert rows(harness, ApplicationWork)[0].original_storage_key is None
 
 
 # ---------- backup ----------
 
-def test_backup_includes_originals(harness, store, tmp_path):
+def test_backup_includes_originals(harness, store, tmp_path, vault):
     aid = setup_artwork(harness)
     data = make_image_bytes()
     img = add(harness, store, aid, data)
@@ -482,12 +499,11 @@ def test_backup_includes_originals(harness, store, tmp_path):
     async def go():
         async with harness.session() as s:
             return await backup_images(
-                s, store, LocalDirTarget(tmp_path / "bk"), fetch=fetch,
-                resolve_storage=lambda _p: store,
+                s, store, LocalDirTarget(tmp_path / "bk"), fetch=fetch
             )
 
     report = harness.run(go())
-    assert report.complete and report.objects_expected == 3
+    assert report.complete and report.objects_expected == 3 and report.images_scanned == 1
     assert (tmp_path / "bk").joinpath(*img.original_storage_key.split("/")).read_bytes() == data
 
 
@@ -594,3 +610,253 @@ def test_s3_without_a_separate_private_bucket_fails_closed(bucket):
     with pytest.raises(StorageNotConfiguredError):
         s3(bucket, c).put_private("staging/originals/a.jpg", b"x", "image/jpeg")
     assert c.calls == []
+
+
+# ---------- the setting ----------
+
+def settings_for(monkeypatch, originals, **values):
+    for name in (
+        "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
+        "R2_PUBLIC_BASE_URL", "R2_PRIVATE_BUCKET", "CLOUDINARY_CLOUD_NAME",
+        "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET", "STORAGE_BACKEND",
+    ):
+        monkeypatch.setattr(settings, name, values.get(name))
+    monkeypatch.setattr(settings, "ORIGINALS_STORAGE", originals)
+
+
+R2_ORIGINALS = dict(
+    R2_ACCOUNT_ID="acc", R2_ACCESS_KEY_ID="key", R2_SECRET_ACCESS_KEY="sec",
+    R2_PRIVATE_BUCKET="originals-private",
+)
+CLOUD = dict(CLOUDINARY_CLOUD_NAME="demo", CLOUDINARY_API_KEY="k", CLOUDINARY_API_SECRET="s")
+
+
+def test_r2_originals_need_no_public_bucket_and_do_not_move_display_images(monkeypatch):
+    settings_for(monkeypatch, "r2", **R2_ORIGINALS, **CLOUD)
+    private = storage_mod.build_private_storage("r2")
+    assert private.provider == "r2" and private.private_configured
+    assert storage_mod.active_provider() == "cloudinary"
+    assert storage_mod.build_storage("r2").configured is False
+
+
+@pytest.mark.parametrize("missing", list(R2_ORIGINALS))
+def test_incomplete_r2_settings_are_not_configured(monkeypatch, missing):
+    settings_for(monkeypatch, "r2", **{**R2_ORIGINALS, missing: None}, **CLOUD)
+    assert storage_mod.build_private_storage("r2").private_configured is False
+
+
+def test_private_bucket_that_is_the_public_bucket_is_refused(monkeypatch):
+    settings_for(monkeypatch, "r2", **R2_ORIGINALS, R2_BUCKET="originals-private")
+    assert storage_mod.build_private_storage("r2").private_configured is False
+
+
+def unset(monkeypatch):
+    """Production before the owner sets anything: originals go with the display images."""
+    monkeypatch.setattr(settings, "ORIGINALS_STORAGE", None)
+
+
+def approve(h, app_id):
+    admin = mk_user(h, is_admin=True, email=f"{uuid.uuid4().hex}@admin.test")
+
+    async def go(s, a):
+        a.status = ApplicationStatus.submitted
+        await s.commit()
+        await artist_applications.approve_application(s, a, admin)
+
+    with_application(h, app_id, go)
+
+
+def test_unset_keeps_originals_with_the_display_provider(harness, store, vault, monkeypatch):
+    unset(monkeypatch)
+    img = add(harness, store, setup_artwork(harness))
+    assert img.original_storage_provider == "cloudinary"
+    assert list(store.private_objects) == [img.original_storage_key]
+    app_id = draft_application(harness)
+    assert upload_work(harness, store, app_id).original_storage_provider == "cloudinary"
+    assert vault.private_objects == {}
+
+
+def test_unset_still_reports_a_refusal_by_the_display_provider(harness, store, monkeypatch):
+    unset(monkeypatch)
+    store.private_limit = 10
+    with pytest.raises(image_processing.ImageTooLargeError):
+        add(harness, store, setup_artwork(harness))
+
+
+def test_r2_originals_lift_the_cloudinary_limit(harness, store, vault):
+    store.private_limit = 10
+    img = add(harness, store, setup_artwork(harness))
+    assert img.original_storage_provider == "r2" and vault.private_objects
+
+
+def test_mixed_old_cloudinary_and_new_r2_originals(
+    harness, store, vault, client, monkeypatch, tmp_path
+):
+    aid = setup_artwork(harness)
+    unset(monkeypatch)
+    old_data = make_image_bytes(color=(1, 2, 3))
+    old = add(harness, store, aid, old_data)
+    app_id = draft_application(harness)
+    work = upload_work(harness, store, app_id)  # uploaded before the switch
+
+    monkeypatch.setattr(settings, "ORIGINALS_STORAGE", "r2")
+    new_data = make_image_bytes(color=(9, 8, 7))
+    new = add(harness, store, aid, new_data)
+    approve(harness, app_id)  # approved after the switch
+    from_application = next(r for r in rows(harness, ArtworkImage) if r.artwork_id != aid)
+    assert from_application.original_storage_provider == "cloudinary"
+    assert from_application.original_storage_key == work.original_storage_key
+    assert new.original_storage_provider == "r2"
+
+    mk_user(harness, is_admin=True)
+    login(client)
+    assert client.get(original_url(aid, old.id)).content == old_data
+    assert client.get(original_url(aid, new.id)).content == new_data
+
+    def fetch(url):
+        d, ct = store.objects[url[len(store.base) + 1:]]
+        return Fetched(d, ct)
+
+    async def backup():
+        async with harness.session() as s:
+            return await backup_images(s, store, LocalDirTarget(tmp_path / "bk"), fetch=fetch)
+
+    report = harness.run(backup())
+    assert report.complete and report.objects_expected == 9
+
+    for artwork_id, image in ((aid, old), (aid, new), (from_application.artwork_id, from_application)):
+        async def delete():
+            async with harness.session() as s:
+                await svc.delete_image(s, store, artwork_id, image.id)
+
+        harness.run(delete())
+    assert store.private_objects == {} and vault.private_objects == {}
+
+
+def test_replacing_an_application_photo_after_the_switch_removes_the_old_original(
+    harness, store, vault, monkeypatch
+):
+    app_id = draft_application(harness)
+    unset(monkeypatch)
+    upload_work(harness, store, app_id)
+    monkeypatch.setattr(settings, "ORIGINALS_STORAGE", "r2")
+    second = upload_work(harness, store, app_id)
+    assert store.private_objects == {}
+    assert list(vault.private_objects) == [second.original_storage_key]
+
+
+def test_existing_originals_survive_a_setting_change(harness, store, vault, client, monkeypatch):
+    aid = setup_artwork(harness)
+    data = make_image_bytes()
+    img = add(harness, store, aid, data)
+    mk_user(harness, is_admin=True)
+    login(client)
+    for value in (None, "cloudinary"):
+        monkeypatch.setattr(settings, "ORIGINALS_STORAGE", value)
+        assert client.get(original_url(aid, img.id)).content == data
+
+    async def go():
+        async with harness.session() as s:
+            await svc.delete_image(s, store, aid, img.id)
+
+    harness.run(go())
+    assert vault.private_objects == {}
+
+
+def misconfigured(monkeypatch):
+    monkeypatch.setattr(
+        storage_mod, "private_storage_for_provider", lambda provider: storage_mod.UnconfiguredStorage()
+    )
+
+
+def test_misconfigured_originals_fail_the_upload_with_a_clear_admin_error(
+    harness, store, client, monkeypatch
+):
+    misconfigured(monkeypatch)
+    aid = setup_artwork(harness)
+    with pytest.raises(StorageNotConfiguredError) as e:
+        add(harness, store, aid)
+    assert "R2_PRIVATE_BUCKET" in str(e.value) and "nothing was uploaded" in str(e.value)
+    assert store.objects == {} and images(harness, aid) == []
+
+    mk_user(harness, is_admin=True)
+    login(client)
+    page = client.get(f"/admin/artworks/{aid}/edit").text
+    assert "R2_PRIVATE_BUCKET" in page
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
+    r = client.post(
+        f"/admin/artworks/{aid}/images", data={"csrf_token": token},
+        files=[("files", ("a.jpg", make_image_bytes(), "image/jpeg"))],
+    )
+    assert "R2_PRIVATE_BUCKET" in r.text and store.objects == {}
+
+
+def test_misconfigured_originals_are_reported_by_bulk_upload(harness, store, monkeypatch):
+    from app.services import bulk_artworks
+
+    misconfigured(monkeypatch)
+    artist = harness.make_artist("Bulk Two")
+
+    async def go():
+        async with harness.session() as s:
+            return await bulk_artworks.upload_photo(s, store, artist, "a.jpg", make_image_bytes(), set())
+
+    result = harness.run(go())
+    assert result.outcome == "failed" and "R2_PRIVATE_BUCKET" in result.message
+    assert store.objects == {} and rows(harness, Artwork) == []
+
+
+def test_unreachable_originals_storage_says_so(harness, store, vault):
+    vault.fail_private = True
+    with pytest.raises(StorageError) as e:
+        add(harness, store, setup_artwork(harness))
+    assert "original" in str(e.value) and "nothing was uploaded" in str(e.value)
+    assert store.objects == {}
+
+
+# ---------- with compression of over-limit originals ----------
+
+def cloudinary_limits(store, limit=200_000):
+    store.private_max_bytes = store.private_limit = limit
+
+
+def big_jpeg():
+    noise = Image.frombytes("RGB", (900, 600), random.Random(7).randbytes(900 * 600 * 3))
+    buf = io.BytesIO()
+    noise.save(buf, format="JPEG", quality=100, subsampling=0)
+    assert buf.tell() > 200_000
+    return buf.getvalue()
+
+
+def test_r2_originals_are_not_compressed(harness, store, vault):
+    cloudinary_limits(store)  # the display provider has a limit; originals do not go there
+    data = big_jpeg()
+    img = add(harness, store, setup_artwork(harness), data)
+    assert img.original_compressed_from_bytes is None and img.original_size_bytes == len(data)
+    assert [d for d, _ in vault.private_objects.values()] == [data]
+
+    app_id = draft_application(harness)
+    work = with_application(
+        harness, app_id,
+        lambda s, a: artist_applications.upload_application_work_image(s, store, a, 0, data),
+    )
+    assert work.original_compressed_from_bytes is None and work.original_size_bytes == len(data)
+
+
+def test_unset_compresses_and_the_marker_survives_the_switch_to_r2(
+    harness, store, client, monkeypatch
+):
+    unset(monkeypatch)
+    cloudinary_limits(store)
+    aid = setup_artwork(harness)
+    data = big_jpeg()
+    img = add(harness, store, aid, data)
+    assert img.original_compressed_from_bytes == len(data)
+
+    monkeypatch.setattr(settings, "ORIGINALS_STORAGE", "r2")
+    mk_user(harness, is_admin=True)
+    login(client)
+    assert "Original compressed (was" in client.get(f"/admin/artworks/{aid}/edit").text
+    r = client.get(original_url(aid, img.id))
+    assert r.content == store.private_objects[img.original_storage_key][0]
+    assert "compressed-original-" in r.headers["content-disposition"]

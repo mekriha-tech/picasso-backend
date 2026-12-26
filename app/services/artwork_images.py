@@ -34,7 +34,6 @@ from app.services.storage import (
     storage_delete_private,
     storage_for_provider,
     storage_put,
-    storage_put_private,
 )
 
 logger = logging.getLogger(__name__)
@@ -156,14 +155,16 @@ async def add_image(
     alt_text: str | None = None,
     owner_id: uuid.UUID | None = None,
 ) -> ArtworkImage:
-    if not storage.configured or not storage.private_configured:
+    if not storage.configured:
         raise StorageNotConfiguredError("Image storage is not configured.")
+
+    vault = originals.destination(storage)  # where the original goes
 
     # Decode, validate and re-encode before touching the DB lock or storage. CPU-bound, so it
     # runs in a worker thread. Raises InvalidImageError / ImageTooLargeError.
     artist_name = await _artist_name(db, artwork_id)
     processed = await asyncio.to_thread(image_processing.process_image, data, artist_name)
-    original = await asyncio.to_thread(originals.prepare, data, storage.private_max_bytes)
+    original = await asyncio.to_thread(originals.prepare, data, vault.private_max_bytes)
 
     alt = (alt_text or "").strip()[:MAX_ALT_TEXT_LENGTH] or None
 
@@ -176,11 +177,11 @@ async def add_image(
         )
 
     full_key, preview_key = _random_key(storage), _random_key(storage)
-    original_key = originals.new_key(storage, original.ext)
+    original_key = originals.new_key(vault, original.ext)
     uploaded: list[str] = []
     try:
-        # Original first: it is the file most likely to be refused (size).
-        await storage_put_private(storage, original_key, original.data, original.content_type)
+        # Original first: if it cannot be kept, nothing else is uploaded.
+        await originals.put(vault, original_key, original)
         full_url = await storage_put(storage, full_key, processed.full, processed.content_type)
         uploaded.append(full_key)
         preview_url = await storage_put(
@@ -203,7 +204,7 @@ async def add_image(
             height_px=processed.height,
             protected_at=datetime.now(timezone.utc),
         )
-        originals.record(image, storage, original_key, original)
+        originals.record(image, vault, original_key, original)
         db.add(image)
         fingerprints.add_fingerprints(
             db, mark_id=processed.mark_id, phash=processed.phash, artwork_image_id=image.id,
@@ -214,12 +215,12 @@ async def add_image(
         await db.commit()
     except Exception as exc:
         await db.rollback()
-        # A failed upload may still have stored the file, so the original is always removed.
-        for remove, key in [(storage_delete_private, original_key)] + [
-            (storage_delete, key) for key in uploaded
+        # A failed upload may still have stored the original, so it is always removed.
+        for remove, store, key in [(storage_delete_private, vault, original_key)] + [
+            (storage_delete, storage, k) for k in uploaded
         ]:  # don't leave orphaned objects behind
             try:
-                await remove(storage, key)
+                await remove(store, key)
             except Exception:
                 logger.warning("Could not clean up orphaned object %s", key)
         if isinstance(exc, StorageTooLargeError):
@@ -234,7 +235,7 @@ async def delete_image(
     storage: ImageStorage,
     artwork_id: uuid.UUID,
     image_id: uuid.UUID,
-    resolve_storage=storage_for_provider,
+    resolve_storage=None,
     owner_id: uuid.UUID | None = None,
 ) -> None:
     artwork = await _lock_for_photos(db, artwork_id, owner_id)
@@ -257,7 +258,7 @@ async def delete_image(
         # uploads currently go to (STORAGE_BACKEND can change). NULL provider = external URL.
         holder = target.storage_provider
         if holder:
-            owner = storage if storage.provider == holder else resolve_storage(holder)
+            owner = storage if storage.provider == holder else (resolve_storage or storage_for_provider)(holder)
             for key, url in (
                 (target.storage_key, target.url),
                 (target.preview_storage_key, target.preview_url),

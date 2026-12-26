@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin_panel.auth import get_session_admin_user
 from app.admin_panel.csrf import verify_csrf
 from app.admin_panel.templates import templates
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.artwork import ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
@@ -22,6 +23,7 @@ from app.services.storage import (
     StorageError,
     StorageNotConfiguredError,
     get_image_storage,
+    get_originals_storage,
 )
 
 router = APIRouter()
@@ -97,9 +99,20 @@ async def _render_form(
             "statuses": [s.value for s in ArtworkStatus],
             "listing_types": listing_types,
             "storage_configured": storage.configured,
+            **_originals_context(storage),
         },
         status_code=status_code,
     )
+
+
+def _originals_context(display: ImageStorage) -> dict:
+    """Problem with where new originals go, and whether that is Cloudinary (per-file plan limit)."""
+    vault = get_originals_storage() or display
+    provider = settings.ORIGINALS_STORAGE or display.provider
+    problem = None
+    if display.configured and not vault.private_configured:
+        problem = originals.unavailable_message(provider)
+    return {"originals_on_cloudinary": provider == "cloudinary", "originals_problem": problem}
 
 
 async def _form_values(request: Request) -> dict:
@@ -353,12 +366,12 @@ async def artwork_image_original(
     if not key:
         return _redirect(back, error=originals.NOT_STORED)
     try:
-        owner = originals.owner_of(image, storage)
+        owner = originals.owner_of(image.original_storage_provider, storage)
         if not owner.owns_private(key):
             return _redirect(back, error="This original belongs to another environment.")
         chunks = await asyncio.to_thread(owner.open_private, key)
     except StorageNotConfiguredError:
-        return _redirect(back, error=STORAGE_NOT_CONFIGURED)
+        return _redirect(back, error=originals.unavailable_message(image.original_storage_provider))
     except StorageError as exc:
         return _redirect(back, error=str(exc))
     await originals.record_download(db, admin, image)

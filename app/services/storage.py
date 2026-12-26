@@ -7,8 +7,9 @@ Which one receives NEW uploads is `STORAGE_BACKEND`; each image row remembers it
 network. When nothing is configured the app still boots; `get_image_storage()` then returns an
 `UnconfiguredStorage` whose operations raise `StorageNotConfiguredError` (the API's 503).
 
-Originals (issue #120) use the *_private calls, which never return a URL: Cloudinary stores them
-as "authenticated" raw assets, R2/S3 in a separate private bucket. There is no public fallback.
+Originals (issue #120) use the *_private calls, which never return a URL, on the provider named by
+ORIGINALS_STORAGE (independent of STORAGE_BACKEND): R2/S3 use a separate private bucket,
+Cloudinary "authenticated" raw assets. There is no public fallback.
 
 Keys have the same shape on every provider, `<environment>/artworks/<random>.webp`, so moving an
 image between providers keeps its key (Cloudinary strips the extension to form its public_id).
@@ -426,6 +427,62 @@ def build_storage(provider: str) -> ImageStorage:
             key_prefix=prefix,
         )
     return UnconfiguredStorage()
+
+
+def build_private_storage(provider: str) -> ImageStorage:
+    """Storage used only for originals. R2/S3 need the account keys and a private bucket, not
+    the public bucket or its URL. UnconfiguredStorage when anything is missing."""
+    prefix = environment_prefix(settings.ENVIRONMENT)
+    try:
+        if provider == "cloudinary":
+            return build_storage(provider)
+        if provider == "r2":
+            required = (
+                settings.R2_ACCOUNT_ID, settings.R2_ACCESS_KEY_ID,
+                settings.R2_SECRET_ACCESS_KEY, settings.R2_PRIVATE_BUCKET,
+            )
+            if all(required) and settings.R2_PRIVATE_BUCKET != settings.R2_BUCKET:
+                return R2Storage(
+                    account_id=settings.R2_ACCOUNT_ID,
+                    access_key_id=settings.R2_ACCESS_KEY_ID,
+                    secret_access_key=settings.R2_SECRET_ACCESS_KEY,
+                    bucket=settings.R2_BUCKET or "",
+                    public_base_url=settings.R2_PUBLIC_BASE_URL or "",
+                    private_bucket=settings.R2_PRIVATE_BUCKET,
+                    key_prefix=prefix,
+                )
+        if provider == "s3":
+            required = (
+                settings.S3_ACCESS_KEY_ID, settings.S3_SECRET_ACCESS_KEY,
+                settings.S3_PRIVATE_BUCKET,
+            )
+            if all(required) and settings.S3_PRIVATE_BUCKET != settings.S3_BUCKET:
+                return S3Storage(
+                    endpoint_url=settings.S3_ENDPOINT_URL,
+                    region=settings.S3_REGION,
+                    access_key_id=settings.S3_ACCESS_KEY_ID,
+                    secret_access_key=settings.S3_SECRET_ACCESS_KEY,
+                    bucket=settings.S3_BUCKET or "",
+                    public_base_url=settings.S3_PUBLIC_BASE_URL or "",
+                    private_bucket=settings.S3_PRIVATE_BUCKET,
+                    key_prefix=prefix,
+                )
+    except ValueError as exc:  # e.g. an account id that does not make a valid endpoint
+        logger.error("Original storage %s has an invalid setting: %s", provider, type(exc).__name__)
+    return UnconfiguredStorage()
+
+
+@lru_cache(maxsize=None)
+def private_storage_for_provider(provider: str) -> ImageStorage:
+    """Where the originals recorded as `provider` live, whatever ORIGINALS_STORAGE says now."""
+    return build_private_storage(provider)
+
+
+def get_originals_storage() -> ImageStorage | None:
+    """ORIGINALS_STORAGE's destination for new originals; None when unset (they then go with the
+    display images)."""
+    provider = settings.ORIGINALS_STORAGE
+    return private_storage_for_provider(provider) if provider else None
 
 
 def active_provider() -> str | None:

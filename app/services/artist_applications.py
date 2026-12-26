@@ -27,7 +27,6 @@ from app.services.storage import (
     storage_delete_private,
     storage_for_provider,
     storage_put,
-    storage_put_private,
 )
 
 logger = logging.getLogger(__name__)
@@ -174,11 +173,13 @@ async def cleanup_stored_files(
         try:
             if await _file_still_referenced(db, key):
                 continue
-            owner = storage if storage is not None and storage.provider == provider else resolve_storage(provider)
-            if url is None:
+            if url is None:  # a private original: its own settings, not the display ones
+                owner = originals.owner_of(provider, storage)
                 if owner.owns_private(key):
                     await storage_delete_private(owner, key)
-            elif owner.owns(key, url):
+                continue
+            owner = storage if storage is not None and storage.provider == provider else resolve_storage(provider)
+            if owner.owns(key, url):
                 await storage_delete(owner, key)
         except Exception:
             logger.warning("Could not clean up application photo %s", key)
@@ -240,7 +241,7 @@ async def upload_application_work_image(
     applicant fills the title with PUT). Replaces and cleans up any earlier photo."""
     if application.status != ApplicationStatus.draft:
         raise ApplicationNotEditableError(NOT_EDITABLE)
-    if not storage.configured or not storage.private_configured:
+    if not storage.configured:
         raise StorageNotConfiguredError("Image storage is not configured.")
     # The photo is watermarked with the applicant's name and never re-marked, so the name must
     # exist first (otherwise it would read "(c) Artist").
@@ -248,12 +249,13 @@ async def upload_application_work_image(
         raise ApplicationNameRequiredError(NAME_FIRST)
 
     application_id = application.id
+    vault = originals.destination(storage)  # where the original goes
     # Validate, decode and re-encode before taking any lock. Raises InvalidImageError /
     # ImageTooLargeError with the existing copy.
     processed = await asyncio.to_thread(
         image_processing.process_image, data, application.full_name.strip()
     )
-    original = await asyncio.to_thread(originals.prepare, data, storage.private_max_bytes)
+    original = await asyncio.to_thread(originals.prepare, data, vault.private_max_bytes)
 
     # Re-read the status under a row lock so a concurrent submit cannot be overtaken.
     locked = (
@@ -271,10 +273,10 @@ async def upload_application_work_image(
     prefix = storage.key_prefix
     full_key = f"{prefix}/artworks/{secrets.token_hex(16)}.webp"
     preview_key = f"{prefix}/artworks/{secrets.token_hex(16)}.webp"
-    original_key = originals.new_key(storage, original.ext)
+    original_key = originals.new_key(vault, original.ext)
     uploaded: list[str] = []
     try:
-        await storage_put_private(storage, original_key, original.data, original.content_type)
+        await originals.put(vault, original_key, original)
         full_url = await storage_put(storage, full_key, processed.full, processed.content_type)
         uploaded.append(full_key)
         preview_url = await storage_put(storage, preview_key, processed.preview, processed.content_type)
@@ -293,18 +295,18 @@ async def upload_application_work_image(
         work.storage_key = full_key
         work.preview_storage_key = preview_key
         work.protected_at = datetime.now(timezone.utc)
-        originals.record(work, storage, original_key, original)
+        originals.record(work, vault, original_key, original)
         fingerprints.add_fingerprints(
             db, mark_id=processed.mark_id, phash=processed.phash, application_work_id=work.id
         )
         await db.commit()
     except Exception as exc:
         await db.rollback()
-        for remove, key in [(storage_delete_private, original_key)] + [
-            (storage_delete, key) for key in uploaded
+        for remove, store, key in [(storage_delete_private, vault, original_key)] + [
+            (storage_delete, storage, k) for k in uploaded
         ]:  # don't leave orphaned objects behind
             try:
-                await remove(storage, key)
+                await remove(store, key)
             except Exception:
                 logger.warning("Could not clean up orphaned object %s", key)
         if isinstance(exc, StorageTooLargeError):

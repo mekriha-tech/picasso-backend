@@ -61,9 +61,13 @@ class Settings(BaseSettings):
     S3_PUBLIC_BASE_URL: str | None = None
     S3_ENDPOINT_URL: str | None = None
     S3_REGION: str | None = None
-    # Private bucket for untouched originals (issue #120): no public domain, different from
-    # S3_BUCKET / R2_BUCKET, reachable with the same credentials. Without it, uploads on that
-    # provider answer 503. Cloudinary needs nothing extra.
+    # Where untouched originals are kept (issue #120), independent of STORAGE_BACKEND: display
+    # images never move because of it. Unset: they are kept on the same provider as the display
+    # images. Set but incomplete or
+    # unreachable: uploads fail; nothing falls back to public storage. "r2"/"s3" need the
+    # account keys and the private bucket below (no public bucket or base URL); the bucket must
+    # have no public access.
+    ORIGINALS_STORAGE: Literal["r2", "s3", "cloudinary"] | None = None
     S3_PRIVATE_BUCKET: str | None = None
     R2_PRIVATE_BUCKET: str | None = None
 
