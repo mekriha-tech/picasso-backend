@@ -255,7 +255,7 @@ async def upload_application_work_image(
     processed = await asyncio.to_thread(
         image_processing.process_image, data, application.full_name.strip()
     )
-    original = await asyncio.to_thread(originals.prepare, data)
+    original = await asyncio.to_thread(originals.prepare, data, vault.private_max_bytes)
 
     # Re-read the status under a row lock so a concurrent submit cannot be overtaken.
     locked = (

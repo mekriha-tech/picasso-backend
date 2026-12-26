@@ -20,6 +20,7 @@ class InMemoryStorage:
         self.private_objects: dict[str, tuple[bytes, str]] = {}  # originals; never public
         self.fail_private = self.fail_private_delete = False
         self.private_limit: int | None = None
+        self.private_max_bytes: int | None = None  # the provider's per-file limit
 
     def put_private(self, key, data, content_type):
         if self.private_limit is not None and len(data) > self.private_limit:

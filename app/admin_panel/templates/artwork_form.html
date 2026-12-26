@@ -119,6 +119,7 @@
                   <a href="/admin/artworks/{{ artwork.id }}/images/{{ image.id }}/original" target="_blank" rel="noopener noreferrer">Original</a>
                   <small>{{ image.original_width_px }} x {{ image.original_height_px }} px,
                     {% if image.original_size_bytes >= 1048576 %}{{ "%.1f"|format(image.original_size_bytes / 1048576) }} MB{% else %}{{ (image.original_size_bytes / 1024)|round(0, "ceil")|int }} KB{% endif %}</small>
+                  {% if image.original_compressed_from_bytes %}<span class="badge">Original compressed (was {{ "%.1f"|format(image.original_compressed_from_bytes / 1048576) }} MB)</span>{% endif %}
                 {% else %}
                   <small>Original not stored, re-upload to add it</small>
                 {% endif %}
@@ -168,7 +169,7 @@
       <input type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required
              {% if not storage_configured %}disabled{% endif %}>
       <button type="submit" {% if not storage_configured %}disabled{% endif %}>Upload images</button>
-      <small>JPEG, PNG or WebP, up to 15 MB each{% if originals_on_cloudinary %} (the image storage plan may accept less){% endif %}. GPS location data is removed from uploads.</small>
+      <small>JPEG, PNG or WebP, up to 15 MB each{% if originals_on_cloudinary %} (originals over 10 MB are compressed to fit image storage){% endif %}. GPS location data is removed from uploads.</small>
     </form>
 
     <h2>Delete</h2>

@@ -1001,7 +1001,8 @@ application works): the uploaded file is also stored privately. No JSON request 
 exposes it; only the admin panel serves it. If it cannot be stored the whole upload fails with the
 errors above and nothing is saved (`502` `Could not store the original file in private storage, so
 nothing was uploaded.`; `503` when that storage is not fully configured). While originals are kept
-on Cloudinary Free (`ORIGINALS_STORAGE` unset) a file over 10 MB answers `413`
+on Cloudinary Free (`ORIGINALS_STORAGE` unset) a file over its 10 MB limit is compressed to fit
+before storing. If a provider still refuses a file for its size, the answer is `413`
 `{"detail": "Image is too large to store. Image storage accepts files up to 10 MB."}`. Show the
 `detail` text as is. Deleting an image, artwork or application photo also deletes its original.
 

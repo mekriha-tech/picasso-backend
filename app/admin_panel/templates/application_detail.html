@@ -30,6 +30,7 @@
         {% endif %}
         <strong>{{ work.slot_index + 1 }}. {{ work.title }}</strong><br>
         {{ work.year or "—" }} &middot; {{ work.medium or "—" }} &middot; {{ work.dimensions or "—" }}
+        {% if work.original_compressed_from_bytes %}<br><span class="badge">Original compressed (was {{ "%.1f"|format(work.original_compressed_from_bytes / 1048576) }} MB)</span>{% endif %}
       </div>
     {% endfor %}
   </div>

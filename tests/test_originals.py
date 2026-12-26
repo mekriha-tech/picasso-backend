@@ -3,6 +3,7 @@
 The hybrid the owner chose: display copies on Cloudinary (`store`), originals on R2 (`vault`)."""
 import io
 import json
+import random
 import re
 import uuid
 import zlib
@@ -675,7 +676,7 @@ def test_unset_keeps_originals_with_the_display_provider(harness, store, vault, 
     assert vault.private_objects == {}
 
 
-def test_unset_still_refuses_what_the_display_provider_refuses(harness, store, monkeypatch):
+def test_unset_still_reports_a_refusal_by_the_display_provider(harness, store, monkeypatch):
     unset(monkeypatch)
     store.private_limit = 10
     with pytest.raises(image_processing.ImageTooLargeError):
@@ -811,3 +812,51 @@ def test_unreachable_originals_storage_says_so(harness, store, vault):
         add(harness, store, setup_artwork(harness))
     assert "original" in str(e.value) and "nothing was uploaded" in str(e.value)
     assert store.objects == {}
+
+
+# ---------- with compression of over-limit originals ----------
+
+def cloudinary_limits(store, limit=200_000):
+    store.private_max_bytes = store.private_limit = limit
+
+
+def big_jpeg():
+    noise = Image.frombytes("RGB", (900, 600), random.Random(7).randbytes(900 * 600 * 3))
+    buf = io.BytesIO()
+    noise.save(buf, format="JPEG", quality=100, subsampling=0)
+    assert buf.tell() > 200_000
+    return buf.getvalue()
+
+
+def test_r2_originals_are_not_compressed(harness, store, vault):
+    cloudinary_limits(store)  # the display provider has a limit; originals do not go there
+    data = big_jpeg()
+    img = add(harness, store, setup_artwork(harness), data)
+    assert img.original_compressed_from_bytes is None and img.original_size_bytes == len(data)
+    assert [d for d, _ in vault.private_objects.values()] == [data]
+
+    app_id = draft_application(harness)
+    work = with_application(
+        harness, app_id,
+        lambda s, a: artist_applications.upload_application_work_image(s, store, a, 0, data),
+    )
+    assert work.original_compressed_from_bytes is None and work.original_size_bytes == len(data)
+
+
+def test_unset_compresses_and_the_marker_survives_the_switch_to_r2(
+    harness, store, client, monkeypatch
+):
+    unset(monkeypatch)
+    cloudinary_limits(store)
+    aid = setup_artwork(harness)
+    data = big_jpeg()
+    img = add(harness, store, aid, data)
+    assert img.original_compressed_from_bytes == len(data)
+
+    monkeypatch.setattr(settings, "ORIGINALS_STORAGE", "r2")
+    mk_user(harness, is_admin=True)
+    login(client)
+    assert "Original compressed (was" in client.get(f"/admin/artworks/{aid}/edit").text
+    r = client.get(original_url(aid, img.id))
+    assert r.content == store.private_objects[img.original_storage_key][0]
+    assert "compressed-original-" in r.headers["content-disposition"]

@@ -8,17 +8,21 @@ Where new originals go is ORIGINALS_STORAGE, independent of where display images
 the same provider as the display images. Each row records its provider, which is what reads and
 deletes use, so changing the setting never orphans a file.
 
-The five `original_*` columns live on both `artwork_images` and `application_works`: an approved
+A file over the storing provider's per-file limit (`private_max_bytes`; only Cloudinary has one)
+is re-encoded to fit, and `original_compressed_from_bytes` records its uploaded size.
+
+The `original_*` columns live on both `artwork_images` and `application_works`: an approved
 application photo shares its objects with the artwork image made from it.
 """
 import io
 import logging
 import re
 import secrets
+import threading
 import zlib
 from dataclasses import dataclass
 
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -82,7 +86,7 @@ async def put(storage: ImageStorage, key: str, original: "Original") -> None:
 
 COLUMNS = (
     "original_storage_provider", "original_storage_key", "original_width_px",
-    "original_height_px", "original_size_bytes",
+    "original_height_px", "original_size_bytes", "original_compressed_from_bytes",
 )
 _TYPES = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png"), "WEBP": ("webp", "image/webp")}
 
@@ -94,16 +98,81 @@ class Original:
     content_type: str
     width: int
     height: int
+    compressed_from: int | None = None  # uploaded byte size, when `data` was re-encoded
 
 
-def prepare(data: bytes) -> Original:
-    """Call only with bytes that image_processing already accepted. Reads the header only."""
+def prepare(data: bytes, max_bytes: int | None = None) -> Original:
+    """Call only with bytes that image_processing already accepted. `max_bytes` is the storing
+    provider's per-file limit; within it only the header is read."""
+    if max_bytes is not None and len(data) > max_bytes:
+        with _compressing:  # one full decode at a time
+            return _compress(data, int(max_bytes * LIMIT_MARGIN))
     with Image.open(io.BytesIO(data)) as img:
         ext, content_type = _TYPES[img.format]
         width, height = img.size
         if img.getexif().get(0x0112) in (5, 6, 7, 8):  # shown rotated by a quarter turn
             width, height = height, width
     return Original(strip_location(data), ext, content_type, width, height)
+
+
+# ---------- fitting a provider's per-file limit ----------
+
+LIMIT_MARGIN = 0.95  # aim this far below the limit
+# Each step is (scale of the uploaded pixel dimensions, quality): harder compression at full size
+# first, then smaller pictures. Past the end of the ladder the scale keeps shrinking.
+_JPEG_LADDER = ((1, 95), (1, 92), (1, 88), (1, 84), (1, 80), (0.85, 85), (0.7, 85), (0.6, 85))
+_WEBP_LADDER = ((1, 92), (1, 85), (0.85, 85), (0.7, 85), (0.6, 85))  # slower to encode
+_MAX_EDGE = {"JPEG": 65000, "WEBP": 16383}
+_compressing = threading.Lock()
+
+
+def _steps(ladder):
+    yield from ladder
+    scale, quality = ladder[-1]
+    while True:
+        scale *= 0.75
+        yield scale, quality
+
+
+def _compress(data: bytes, target: int) -> Original:
+    """An opaque picture becomes JPEG, one with transparency WebP. The colour profile is kept,
+    the EXIF orientation is applied to the pixels and no other metadata (so no GPS) is carried."""
+    img = Image.open(io.BytesIO(data))
+    img.load()
+    icc = img.info.get("icc_profile")
+    ImageOps.exif_transpose(img, in_place=True)
+    if img.mode.startswith("I"):  # 16-bit greyscale: convert() alone would clip to white
+        img = img.convert("I").point(lambda v: v * (1 / 256)).convert("L")
+    elif img.mode == "1":
+        img = img.convert("L")
+    alpha = False
+    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
+        if img.mode in ("L", "LA"):
+            icc = None  # a greyscale profile does not describe the RGB result
+        if img.mode != "RGBA":
+            img = img.convert("RGBA")
+        alpha = img.getchannel("A").getextrema()[0] < 255
+        if not alpha:
+            img = img.convert("RGB")
+    elif img.mode not in ("RGB", "L", "CMYK"):
+        img = img.convert("RGB")
+
+    fmt, ladder = ("WEBP", _WEBP_LADDER) if alpha else ("JPEG", _JPEG_LADDER)
+    fits = min(1, _MAX_EDGE[fmt] / max(img.size))
+    for scale, quality in _steps(ladder):
+        size = tuple(max(1, round(edge * min(scale, fits))) for edge in img.size)
+        work = img if size == img.size else img.resize(size, Image.Resampling.LANCZOS)
+        options = {"quality": quality}
+        if icc:
+            options["icc_profile"] = icc
+        if fmt == "JPEG" and quality >= 90:
+            options["subsampling"] = 0  # no colour detail lost at the high steps
+        out = io.BytesIO()
+        work.save(out, format=fmt, **options)
+        if out.tell() <= target or size == (1, 1):
+            break
+    ext, content_type = _TYPES[fmt]
+    return Original(out.getvalue(), ext, content_type, *size, compressed_from=len(data))
 
 
 def new_key(storage: ImageStorage, ext: str) -> str:
@@ -122,6 +191,7 @@ def record(row, storage: ImageStorage, key: str, original: Original) -> None:
     row.original_width_px = original.width
     row.original_height_px = original.height
     row.original_size_bytes = len(original.data)
+    row.original_compressed_from_bytes = original.compressed_from
 
 
 def copy(source, target) -> None:

@@ -74,9 +74,14 @@ so the admin can see the original, the 1600px copy and the preview. Artist avata
   there and keep working while the Cloudinary variables are set, and R2 originals keep working
   while the R2 variables are set, even with `ORIGINALS_STORAGE` unset again. Existing originals
   are not moved.
-- **Size limit.** On R2 only the app's 15 MB limit applies. While originals go to Cloudinary
-  (unset), Cloudinary Free refuses files over **10 MB** (images and raw;
-  https://cloudinary.com/pricing/compare-plans): 413 "Image is too large to store...".
+- **Size limit and compression.** On R2 / S3 only the app's 15 MB limit applies and originals
+  are never compressed. Cloudinary Free accepts at most **10 MB** per file
+  (https://cloudinary.com/pricing/compare-plans), so while originals go to Cloudinary (unset) a
+  larger upload is re-encoded to fit: JPEG (WebP if it has transparency), quality first and then
+  pixel size, with the colour profile kept and no other metadata. The row records the uploaded
+  size (`original_compressed_from_bytes`), the admin card says "Original compressed (was N MB)"
+  and the download name starts `compressed-`. Such a file is not the untouched original, and
+  switching to R2 later does not restore it.
 - **Location data.** GPS values in EXIF and uncompressed XMP are overwritten in place (same file
   length, pixels and all other metadata untouched), so the file is "untouched" except for that.
   Not covered: compressed PNG text chunks, camera maker notes, place names typed into captions,
@@ -510,7 +515,7 @@ Embedding takes about 0.1 seconds per 1600px image.
 ## Not verified against real services
 
 Private originals (the R2 private bucket with a bucket-scoped token, the authenticated raw upload
-and signed download on Cloudinary, delete, the 10 MB refusal and its message) have only been
+and signed download on Cloudinary, delete, compression against the real 10 MB limit) have only been
 exercised with fakes. The R2 dashboard steps are taken from Cloudflare's documentation and have not
 been clicked through. After deploy: upload a test
 image, open **Original** in the admin, check that the same asset's unsigned
