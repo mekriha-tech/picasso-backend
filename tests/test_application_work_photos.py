@@ -131,7 +131,7 @@ def test_upload_creates_slot_and_exposes_final_urls(h, api, store):
     assert out["image_url"].startswith("https://cdn.example.test/staging/artworks/")
     assert out["image_url"].endswith(".webp") and out["preview_url"].endswith(".webp")
     assert out["image_url"] != out["preview_url"]
-    assert len(store.objects) == 2  # full + preview only, the original is never stored
+    assert len(store.objects) == 2  # public: full + preview only; the original is private
     assert all(ct == "image/webp" for _, ct in store.objects.values())
     got = api.get(BASE, headers=auth(u)).json()["works"]
     assert got[0]["image_url"] == out["image_url"] and got[0]["preview_url"] == out["preview_url"]

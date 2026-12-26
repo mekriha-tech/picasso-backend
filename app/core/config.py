@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     S3_PUBLIC_BASE_URL: str | None = None
     S3_ENDPOINT_URL: str | None = None
     S3_REGION: str | None = None
+    # Private bucket for untouched originals (issue #120): no public domain, different from
+    # S3_BUCKET / R2_BUCKET, reachable with the same credentials. Without it, uploads on that
+    # provider answer 503. Cloudinary needs nothing extra.
+    S3_PRIVATE_BUCKET: str | None = None
+    R2_PRIVATE_BUCKET: str | None = None
 
     @property
     def cloudinary_configured(self) -> bool:

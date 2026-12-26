@@ -1,9 +1,10 @@
 """In-memory ImageStorage for tests: no network, no credentials."""
-from app.services.storage import StorageError
+from app.services.storage import StorageError, StorageTooLargeError
 
 
 class InMemoryStorage:
     configured = True
+    private_configured = True
 
     def __init__(
         self, key_prefix="staging", base="https://cdn.example.test", fail_put_after=None,
@@ -16,6 +17,31 @@ class InMemoryStorage:
         self.objects: dict[str, tuple[bytes, str]] = {}
         self.deleted: list[str] = []
         self.fail_put_after = fail_put_after  # fail the Nth put (0-based) to test cleanup
+        self.private_objects: dict[str, tuple[bytes, str]] = {}  # originals; never public
+        self.fail_private = self.fail_private_delete = False
+        self.private_limit: int | None = None
+
+    def put_private(self, key, data, content_type):
+        if self.private_limit is not None and len(data) > self.private_limit:
+            raise StorageTooLargeError(
+                "Image is too large to store. Image storage accepts files up to 10 MB."
+            )
+        if self.fail_private:
+            raise StorageError("Could not store the image.")
+        self.private_objects[key] = (data, content_type)
+
+    def open_private(self, key):
+        if key not in self.private_objects:
+            raise StorageError("Could not read the image from storage.")
+        return iter([self.private_objects[key][0]])
+
+    def delete_private(self, key):
+        if self.fail_private_delete:
+            raise StorageError("Could not delete the image from storage.")
+        self.private_objects.pop(key, None)
+
+    def owns_private(self, key):
+        return key.startswith(f"{self.key_prefix}/originals/")
 
     def public_url(self, key):
         return f"{self.base}/{key}"

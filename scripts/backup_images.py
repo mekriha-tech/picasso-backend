@@ -1,5 +1,5 @@
-"""STEP 1 of the image-protection rollout (issue #108): copy every stored artwork image (full size
-and preview) to a PRIVATE location. Run this and check its report BEFORE scripts/reprocess_images.py.
+"""STEP 1 of the image-protection rollout (issue #108): copy every stored artwork image (full size,
+preview and, where stored, the private original) to a PRIVATE location. Run this and check its report BEFORE scripts/reprocess_images.py.
 Procedure: docs/STORAGE.md, "Image protection".
 
     # a private local folder (outside this repository)
