@@ -26,6 +26,14 @@ class ArtworkStatus(str, enum.Enum):
     removed = "removed"
 
 
+# What a work depicts (issue #126): a fixed list, in the order filters show it. Value = label.
+# Adding one means a migration for the CHECK constraint below.
+ARTWORK_SUBJECTS = (
+    "Landscape", "Nature", "Portrait", "Figurative", "Abstract", "Still life", "Cityscape",
+    "Spiritual", "Other",
+)
+
+
 class Artwork(Base):
     __tablename__ = "artworks"
 
@@ -47,6 +55,9 @@ class Artwork(Base):
     width_cm: Mapped[float | None] = mapped_column(Numeric(8, 2))
     height_cm: Mapped[float | None] = mapped_column(Numeric(8, 2))
     category: Mapped[str | None] = mapped_column(Text)
+    subject: Mapped[str | None] = mapped_column(Text)  # one of ARTWORK_SUBJECTS
+    # The artist's own name for a set of works; one spelling per artist (see services.series).
+    series: Mapped[str | None] = mapped_column(Text)
     listing_type: Mapped[ListingType] = mapped_column(
         SQLEnum(ListingType, name="listing_type"),
         default=ListingType.display,
@@ -91,6 +102,10 @@ class Artwork(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
+        CheckConstraint(
+            "subject IN (" + ", ".join(f"'{s}'" for s in ARTWORK_SUBJECTS) + ")",
+            name="artworks_subject_values",
+        ),
         CheckConstraint("listing_type <> 'sale' OR price IS NOT NULL", name="sale_needs_price"),
         CheckConstraint("listing_type <> 'display' OR price IS NULL", name="display_has_no_price"),
         CheckConstraint(

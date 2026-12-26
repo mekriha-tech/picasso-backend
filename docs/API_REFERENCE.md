@@ -57,6 +57,8 @@ no auction or notification model/endpoint in the codebase.
 | GET | `/api/v1/artworks` | ✅ (see §3 — filtered, sorted, cursor-paginated) |
 | GET | `/api/v1/artworks/{slug}` | ✅ (see §3) |
 | GET | `/api/v1/artworks/featured` | ✅ (see §3) |
+| GET | `/api/v1/artworks/subjects` | ✅ (see "Subject and series" in §3) |
+| GET | `/api/v1/studio/series` | ✅ (see "Subject and series" in §3) |
 | GET | `/api/v1/artists` | ✅ (see §3) |
 | GET | `/api/v1/artists/{slug}` | ✅ (see §3) |
 | GET | `/api/v1/exhibitions` | ✅ (see §3) |
@@ -585,7 +587,8 @@ Full artwork (`StudioArtworkOut`; money and centimetres are strings or null):
 ```json
 {"id": "uuid", "slug": "blue-hour", "title": "Blue Hour", "description": null, "year": 2024,
  "medium": "Oil on canvas", "dimensions": "60 x 90 cm", "width_cm": "60.00",
- "height_cm": "90.00", "category": "Landscape", "listing_type": "sale", "price": "16000.00",
+ "height_cm": "90.00", "category": "painting", "subject": "Landscape", "series": "Monsoon",
+ "listing_type": "sale", "price": "16000.00",
  "status": "published", "sold": false, "primary_image_url": null, "primary_preview_url": null,
  "created_at": "2026-11-30T10:00:00Z", "updated_at": "2026-11-30T10:00:00Z",
  "review_note": null, "approved": true}
@@ -630,7 +633,8 @@ submits need nothing (sending `true` again does not overwrite the date). A new t
 
 Body of create and PATCH, all optional except `title` on create:
 `title` (max 200), `description` (max 10000), `year` (integer), `medium` (max 200),
-`dimensions` (max 200), `width_cm`, `height_cm`, `category` (max 100), `listing_type`, `price`.
+`dimensions` (max 200), `width_cm`, `height_cm`, `category` (max 100), `subject`, `series` (max 100;
+see "Subject and series"), `listing_type`, `price`.
 `width_cm`, `height_cm` and `price` are **strings** (`"60.00"`, at most 2 decimals, greater than
 0); a JSON number is rejected. Unknown keys, including `status`, `sold`, `sold_price`,
 `is_featured`, `artist_id` and `slug`, are ignored.
@@ -1059,6 +1063,10 @@ from the JSON API above:
       artwork id), and are refused if the work was withdrawn or resubmitted since the page was opened.
     - Admins may also publish a `pending_review` work with the ordinary status change (keeps its
       current listing type and price; not audit logged). Bulk review and CSV import list drafts only.
+  - `POST /admin/artworks/{id}/tags` (`subject`, `series`; each row of the list) - tag an existing
+    work without touching anything else. The new/edit forms, the bulk review grid and the CSV
+    import (columns `subject`, `series`; a blank cell keeps the value) set them too. A form that
+    does not send them leaves them as they are.
   - `GET /admin/artworks/new`, `POST /admin/artworks/new` - create a draft (artist, title, year,
     medium, dimensions, width/height cm, category, listing type, price, description). Validation
     errors re-render the form with `422`. Listing type is `sale` or `display`; `auction` is not
@@ -1291,7 +1299,7 @@ logged in and you get the full catalogue; omit it and you get:
   that one set, so a card is never a dead end.
 - `GET /artworks`: only the default listing (newest first), optionally with `listing_type`.
   `limit` is capped at 12, `next_cursor` is always `null`, and the response has `"teaser": true`.
-  Using **`cursor`, `q`, `category`, `artist_id`, `min_price`, `max_price`, or any `sort` other than
+  Using **`cursor`, `q`, `category`, `subject`, `artist_id`, `min_price`, `max_price`, or any `sort` other than
   `newest`** → `401 {"detail": "Log in to see more of the gallery."}`.
 - `GET /artworks/{slug}`: a work outside the teaser → the same `401` (a slug that does not exist is
   still a plain `404`).
@@ -1306,7 +1314,7 @@ logged in and you get the full catalogue; omit it and you get:
 
 Branch on the `teaser` flag and on a `401` carrying the message above to show "Log in to see more".
 
-#### `GET /api/v1/artworks?listing_type=&category=&artist_id=&min_price=&max_price=&tier=&q=&sort=&limit=&cursor=`
+#### `GET /api/v1/artworks?listing_type=&category=&subject=&artist_id=&min_price=&max_price=&tier=&q=&sort=&limit=&cursor=`
 
 All params optional.
 - `listing_type`: `sale` / `auction` / `display` — invalid value → `422`
@@ -1328,6 +1336,9 @@ All params optional.
   `GET /artworks?tier=emerging&max_price=25000` ("Under 25,000": `price <= max_price`, inclusive).
   Allowed for logged-out callers (it only narrows the teaser sample); `max_price` and `cursor` still
   answer `401` for them.
+- `subject`: one of the values under "Subject and series" (exact, case-sensitive) — any other value,
+  including empty, → `422` (the usual `detail` list, `loc: ["query", "subject"]`). Combines with every
+  filter, sort and `cursor`. Logged-out callers get `401`, as for `category`.
 - `q`: plain `ILIKE '%...%'` on `title`, nothing fancier
 - `limit`: default 24, max 100
 - `cursor`: opaque, from a previous response's `next_cursor` — malformed/garbage → `400`
@@ -1392,7 +1403,8 @@ unaffected, so `slug` from `/me/artist-profile` may point at a page that is not 
 
 #### `GET /api/v1/artworks/{slug}`
 
-Card shape plus `description`, `width_cm`, `height_cm` (also strings), `category`, `view_count`,
+Card shape plus `subject`, `series` (string or `null`), `series_artworks` (see "Subject and series"),
+`description`, `width_cm`, `height_cm` (also strings), `category`, `view_count`,
 and the full `images` array (`url`, `alt_text`, `sort_order`, `is_primary`). Items in `images`
 carry no preview URL; only the card-level `primary_preview_url` does.
 - `200` → detail shape above
@@ -1400,6 +1412,36 @@ carry no preview URL; only the card-level `primary_preview_url` does.
   work is outside the teaser set (see above)
 - `404` → `{"detail": "Artwork not found"}` (includes non-public statuses — a `draft` artwork's
   slug 404s here even though `GET /admin/artworks` can see it)
+
+#### Subject and series (issue #126)
+
+`subject` is what the work depicts: optional, one per work, value = label. The values, in order:
+`Landscape`, `Nature`, `Portrait`, `Figurative`, `Abstract`, `Still life`, `Cityscape`,
+`Spiritual`, `Other`. `category` is unchanged and separate.
+
+`series` is the artist's own name for a set of works: optional free text, trimmed, at most 100
+characters, blank means `null`. It is matched case-insensitively per artist: a new work gets the
+spelling another of that artist's works already uses. Two artists' series never mix.
+
+- `GET /api/v1/artworks/subjects` -> `200`, public, no login:
+  `{"items": [{"value": "Landscape", "count": 3}, ...]}`. Always all nine, in the order above,
+  zeros included. `count` is the publicly visible works (`published`, `reserved`, `sold`, active
+  artist). It is the same for guests, although a guest cannot filter by subject.
+- `GET /api/v1/artworks/{slug}` also returns `subject`, `series` and `series_artworks`: up to 12
+  other publicly visible works by the same artist in the same series, in the default list order
+  (`display_priority`, then newest), in the artwork card shape (with `in_wishlist`). Never the
+  current work; `[]` when there is no series or nothing else in it. A logged-out caller only gets
+  those inside the teaser set, so it can be `[]` for a guest and not for a signed-in user.
+- Studio: `POST` and `PATCH /api/v1/studio/artworks[/{id}]` take `subject` (a value or `null`) and
+  `series` (string or `null`); the full studio artwork returns both. Errors are `422`
+  `{"detail": {"subject": ["Choose a subject from the list."]}}` and
+  `{"detail": {"series": ["This can be at most 100 characters."]}}`. They are locked like
+  `category`: `409` while in review and once approved (only `description` changes then; sending the
+  current value is not an edit). Editing them never sends a work back to review. An admin can
+  change them at any time.
+- `GET /api/v1/studio/series` -> `200` `{"items": ["Monsoon", ...]}`: the signed-in artist's series
+  names (all her live works, any status), alphabetical. Same errors as other studio routes.
+- A work can no longer get the slug `subjects` or `featured`.
 
 #### `GET /api/v1/artworks/featured`
 

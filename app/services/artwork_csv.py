@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.artwork import Artwork, ListingType
+from app.models.artwork import ARTWORK_SUBJECTS, Artwork, ListingType
 from app.services import artwork_admin, bulk_artworks
 
 MAX_CSV_BYTES = 512 * 1024
@@ -116,6 +116,8 @@ def merge_values(artwork: Artwork, cells: dict) -> dict:
         if cells.get(name):
             values[name] = cells[name]
     values["listing_type"] = values["listing_type"].lower()
+    by_folded = {s.casefold(): s for s in ARTWORK_SUBJECTS}  # spreadsheets vary the case
+    values["subject"] = by_folded.get(values["subject"].casefold(), values["subject"])
     if values["listing_type"] == ListingType.display.value and not cells.get("price"):
         values["price"] = ""
     return values

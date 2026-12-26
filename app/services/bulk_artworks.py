@@ -32,8 +32,10 @@ MAX_TITLE_LENGTH = 200
 # The review grid's inline fields. artist_id is deliberately absent: it cannot be changed here.
 GRID_FIELDS = (
     "title", "year", "medium", "dimensions", "width_cm", "height_cm", "category",
-    "listing_type", "price", "description",
+    "listing_type", "price", "description", "subject", "series",
 )
+# Left alone when a submitted row does not carry them.
+KEEP_IF_NOT_SENT = ("subject", "series")
 
 SAVE_FAILED = "Something went wrong saving this file. Nothing was created for it."
 DUPLICATE_TITLE = (
@@ -231,7 +233,11 @@ async def save_review_rows(
     """Each row is validated and committed on its own: invalid rows never block valid ones."""
     results = []
     for raw_id, values, publish in rows:
-        values = {name: values.get(name, "") for name in GRID_FIELDS}
+        values = {
+            name: values.get(name, "")
+            for name in GRID_FIELDS
+            if name in values or name not in KEEP_IF_NOT_SENT
+        }
         try:
             artwork_id = uuid.UUID(raw_id)
         except ValueError:

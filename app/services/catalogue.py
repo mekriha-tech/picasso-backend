@@ -1,12 +1,12 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.artist_profile import ArtistProfile
-from app.models.artwork import Artwork, ArtworkStatus, ListingType
+from app.models.artwork import ARTWORK_SUBJECTS, Artwork, ArtworkStatus, ListingType
 from app.models.artwork_image import ArtworkImage
 from app.models.user import User
 from app.models.wishlist_item import WishlistItem
@@ -35,6 +35,10 @@ SORT_COLUMNS = {
     # back to newest-first rather than erroring on an otherwise-valid PRD sort value.
     "ending_soon": Artwork.published_at,
 }
+
+
+# How many other works of a series the artwork page carries.
+SERIES_LIMIT = 12
 
 
 class InvalidCursorError(Exception):
@@ -149,6 +153,7 @@ async def list_public_artworks(
     *,
     listing_type: str | None = None,
     category: str | None = None,
+    subject: str | None = None,
     artist_id: uuid.UUID | None = None,
     min_price: Decimal | None = None,
     max_price: Decimal | None = None,
@@ -172,6 +177,8 @@ async def list_public_artworks(
         query = query.where(Artwork.listing_type == listing_type)
     if category is not None:
         query = query.where(Artwork.category == category)
+    if subject is not None:
+        query = query.where(Artwork.subject == subject)
     if artist_id is not None:
         query = query.where(Artwork.artist_id == artist_id)
     if min_price is not None:
@@ -314,8 +321,23 @@ async def get_artwork_by_slug(
         artwork, artist_slug, artist_display_name, primary_preview, artist_tier
     )
     card["in_wishlist"] = artwork.id in await wishlisted_ids(db, viewer_id, [artwork.id])
+    series_rows = []
+    if artwork.series:
+        others = _public_artworks().where(
+            Artwork.artist_id == artwork.artist_id,
+            func.lower(Artwork.series) == func.lower(artwork.series),
+            Artwork.id != artwork.id,
+        )
+        if only_ids is not None:
+            others = others.where(Artwork.id.in_(list(only_ids)))
+        series_rows = (
+            await db.execute(others.order_by(*_NEWEST_FIRST).limit(SERIES_LIMIT))
+        ).all()
     card.update(
         {
+            "subject": artwork.subject,
+            "series": artwork.series,
+            "series_artworks": await _artwork_cards(db, series_rows, viewer_id),
             "description": artwork.description,
             "width_cm": str(artwork.width_cm) if artwork.width_cm is not None else None,
             "height_cm": str(artwork.height_cm) if artwork.height_cm is not None else None,
@@ -333,6 +355,17 @@ async def get_artwork_by_slug(
         }
     )
     return card
+
+
+async def subject_counts(db: AsyncSession) -> list[dict]:
+    """Every subject in list order with how many publicly visible works carry it."""
+    query = (
+        _public_artworks()
+        .with_only_columns(Artwork.subject, func.count())
+        .group_by(Artwork.subject)
+    )
+    counts = dict((await db.execute(query)).all())
+    return [{"value": s, "count": counts.get(s, 0)} for s in ARTWORK_SUBJECTS]
 
 
 async def get_featured_artworks(db: AsyncSession, viewer_id: uuid.UUID | None = None) -> dict:

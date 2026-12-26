@@ -1323,6 +1323,24 @@
             "title": "Reserved By Me",
             "type": "boolean"
           },
+          "series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series"
+          },
+          "series_artworks": {
+            "items": {
+              "$ref": "#/components/schemas/ArtworkCardOut"
+            },
+            "title": "Series Artworks",
+            "type": "array"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -1345,6 +1363,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
           },
           "title": {
             "title": "Title",
@@ -1399,6 +1428,9 @@
           "width_cm",
           "height_cm",
           "category",
+          "subject",
+          "series",
+          "series_artworks",
           "view_count",
           "images"
         ],
@@ -3672,6 +3704,17 @@
             ],
             "title": "Review Note"
           },
+          "series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -3683,6 +3726,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
           },
           "title": {
             "title": "Title",
@@ -3734,6 +3788,8 @@
           "width_cm",
           "height_cm",
           "category",
+          "subject",
+          "series",
           "price",
           "sold",
           "updated_at"
@@ -3848,6 +3904,28 @@
               }
             ],
             "title": "Price"
+          },
+          "series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
           },
           "title": {
             "anyOf": [
@@ -4099,6 +4177,22 @@
         "title": "StudioOverviewOut",
         "type": "object"
       },
+      "StudioSeriesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "StudioSeriesOut",
+        "type": "object"
+      },
       "StudioStatusCounts": {
         "properties": {
           "draft": {
@@ -4199,6 +4293,40 @@
           "failed"
         ],
         "title": "StudioUploadOut",
+        "type": "object"
+      },
+      "SubjectCountOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "SubjectCountOut",
+        "type": "object"
+      },
+      "SubjectCountsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectCountOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SubjectCountsOut",
         "type": "object"
       },
       "TestimonialOut": {
@@ -5316,6 +5444,33 @@
           },
           {
             "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "Landscape",
+                    "Nature",
+                    "Portrait",
+                    "Figurative",
+                    "Abstract",
+                    "Still life",
+                    "Cityscape",
+                    "Spiritual",
+                    "Other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "in": "query",
             "name": "artist_id",
             "required": false,
             "schema": {
@@ -5498,6 +5653,27 @@
           }
         ],
         "summary": "Featured Artworks Route",
+        "tags": [
+          "Catalogue"
+        ]
+      }
+    },
+    "/api/v1/artworks/subjects": {
+      "get": {
+        "operationId": "artwork_subjects_route_api_v1_artworks_subjects_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectCountsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Artwork Subjects Route",
         "tags": [
           "Catalogue"
         ]
@@ -8307,6 +8483,32 @@
           }
         ],
         "summary": "Studio Overview",
+        "tags": [
+          "Artist Studio"
+        ]
+      }
+    },
+    "/api/v1/studio/series": {
+      "get": {
+        "operationId": "list_my_series_api_v1_studio_series_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioSeriesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List My Series",
         "tags": [
           "Artist Studio"
         ]

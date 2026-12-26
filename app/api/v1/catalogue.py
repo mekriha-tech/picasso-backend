@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_optional_user, get_viewer_or_none, vary_on_authorization
 from app.db.session import get_db
-from app.models.artwork import ListingType
+from app.models.artwork import ARTWORK_SUBJECTS, ListingType
 from app.models.user import User
 from app.schemas.catalogue import (
     ArtistDetailOut,
@@ -14,6 +14,7 @@ from app.schemas.catalogue import (
     FeaturedArtworksOut,
     PaginatedArtistsOut,
     PaginatedArtworksOut,
+    SubjectCountsOut,
 )
 from app.services import catalogue as catalogue_service
 from app.services import orders as orders_service
@@ -28,6 +29,7 @@ router = APIRouter()
 
 SortOption = Literal["newest", "price_asc", "price_desc", "ending_soon"]
 TierOption = Literal["master", "emerging"]
+SubjectOption = Literal[ARTWORK_SUBJECTS]
 
 
 def _login_required() -> HTTPException:
@@ -42,6 +44,7 @@ def _login_required() -> HTTPException:
 async def list_artworks_route(
     listing_type: ListingType | None = Query(default=None),
     category: str | None = Query(default=None),
+    subject: SubjectOption | None = Query(default=None),
     artist_id: uuid.UUID | None = Query(default=None),
     min_price: str | None = Query(default=None),
     max_price: str | None = Query(default=None),
@@ -58,6 +61,7 @@ async def list_artworks_route(
     if anonymous:
         if anonymous_artwork_list_violation(
             category=category,
+            subject=subject,
             artist_id=artist_id,
             min_price=min_price,
             max_price=max_price,
@@ -85,6 +89,7 @@ async def list_artworks_route(
             db,
             listing_type=listing_type,
             category=category,
+            subject=subject,
             artist_id=artist_id,
             min_price=min_price_dec,
             max_price=max_price_dec,
@@ -111,6 +116,11 @@ async def featured_artworks_route(
     viewer: User | None = Depends(get_viewer_or_none), db: AsyncSession = Depends(get_db)
 ):
     return await catalogue_service.get_featured_artworks(db, viewer.id if viewer else None)
+
+
+@router.get("/artworks/subjects", response_model=SubjectCountsOut)
+async def artwork_subjects_route(db: AsyncSession = Depends(get_db)):
+    return {"items": await catalogue_service.subject_counts(db)}
 
 
 @router.get("/artworks/{slug}", response_model=ArtworkDetailOut, dependencies=[Depends(vary_on_authorization)])

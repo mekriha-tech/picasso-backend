@@ -21,7 +21,7 @@
     <label><input type="checkbox" name="sort" value="priority" {% if by_priority %}checked{% endif %} onchange="this.form.submit()"> Sort by display priority</label>
   </form>
   <table>
-    <tr><th>Title</th><th>Display priority</th><th>Artist</th><th>Listing type</th><th>Status</th><th>Change status</th></tr>
+    <tr><th>Title</th><th>Display priority</th><th>Artist</th><th>Listing type</th><th>Status</th><th>Change status</th><th>Subject and series</th></tr>
     {% for artwork, artist_display_name in artworks %}
       <tr>
         <td><a href="/admin/artworks/{{ artwork.id }}/edit">{{ artwork.title }}</a></td>
@@ -40,7 +40,22 @@
             <button type="submit">Update</button>
           </form>
         </td>
+        <td>
+          <form class="inline" method="post" action="/admin/artworks/{{ artwork.id }}/tags">{{ csrf_field(request) }}
+            <select name="subject" aria-label="Subject">
+              <option value="">No subject</option>
+              {% for s in subjects %}
+                <option value="{{ s }}" {% if artwork.subject == s %}selected{% endif %}>{{ s }}</option>
+              {% endfor %}
+            </select>
+            <input type="text" name="series" value="{{ artwork.series or '' }}" maxlength="100" size="14" placeholder="Series" aria-label="Series" list="series-{{ artwork.artist_id }}" autocomplete="off">
+            <button type="submit">Save</button>
+          </form>
+        </td>
       </tr>
     {% endfor %}
   </table>
+  {% for artist_id, names in series_by_artist.items() %}
+    <datalist id="series-{{ artist_id }}">{% for name in names %}<option value="{{ name }}">{% endfor %}</datalist>
+  {% endfor %}
 {% endblock %}

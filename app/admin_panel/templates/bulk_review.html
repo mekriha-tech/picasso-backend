@@ -15,7 +15,7 @@
       {{ csrf_field(request) }}
       <div style="overflow-x:auto">
         <table>
-          <tr><th>Photo</th><th>Title</th><th>Year</th><th>Medium</th><th>Dimensions</th><th>Width cm</th><th>Height cm</th><th>Category</th><th>Listing</th><th>Price (INR)</th><th>Description</th><th>Publish</th></tr>
+          <tr><th>Photo</th><th>Title</th><th>Year</th><th>Medium</th><th>Dimensions</th><th>Width cm</th><th>Height cm</th><th>Category</th><th>Subject</th><th>Series</th><th>Listing</th><th>Price (INR)</th><th>Description</th><th>Publish</th></tr>
           {% for row in rows %}
             {% set id = row.artwork.id %}
             {% set v = row["values"] %}
@@ -35,6 +35,13 @@
               <td><input name="{{ id }}-height_cm" value="{{ v.height_cm }}" size="6" inputmode="decimal"></td>
               <td><input name="{{ id }}-category" value="{{ v.category }}" size="10"></td>
               <td>
+                <select name="{{ id }}-subject" aria-label="Subject">
+                  <option value="">Not set</option>
+                  {% for s in subjects %}<option value="{{ s }}" {% if v.subject == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+                </select>
+              </td>
+              <td><input name="{{ id }}-series" value="{{ v.series }}" size="12" maxlength="100" list="series-names" autocomplete="off" aria-label="Series"></td>
+              <td>
                 <select name="{{ id }}-listing_type">
                   {% for lt in listing_types %}<option value="{{ lt }}" {% if v.listing_type == lt %}selected{% endif %}>{{ lt }}</option>{% endfor %}
                 </select>
@@ -46,6 +53,7 @@
           {% endfor %}
         </table>
       </div>
+      <datalist id="series-names">{% for name in series_names %}<option value="{{ name }}">{% endfor %}</datalist>
       <p><button type="submit">Save all</button></p>
     </form>
   {% else %}
