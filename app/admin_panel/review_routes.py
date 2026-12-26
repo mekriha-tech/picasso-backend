@@ -12,7 +12,7 @@ from app.admin_panel.templates import templates
 from app.db.session import get_db
 from app.models.artwork import ArtworkStatus, ListingType
 from app.models.user import User
-from app.services import artwork_admin, artwork_review
+from app.services import artwork_admin, artwork_review, watermark_strength
 from app.services import artwork_images as images_service
 from app.services import artworks as artworks_service
 
@@ -38,6 +38,8 @@ async def _detail_page(
     values: dict | None = None,
     errors: dict | None = None,
     status_code: int = 200,
+    notice: str | None = None,
+    error: str | None = None,
 ):
     artwork = await artworks_service.get_artwork_by_id(db, artwork_id)
     if artwork is None:
@@ -45,13 +47,17 @@ async def _detail_page(
     if artwork.status != ArtworkStatus.pending_review:
         return _queue(error=artwork_review.NOT_PENDING)
     artists = dict(await artwork_admin.list_artist_choices(db))
+    images = await images_service.list_images(db, artwork.id)
     return templates.TemplateResponse(
         request,
         "review_detail.html",
         {
+            "notice": notice,
+            "error": error,
+            **watermark_strength.card_context(images),
             "artwork": artwork,
             "artist_name": artists.get(artwork.artist_id, ""),
-            "images": await images_service.list_images(db, artwork.id),
+            "images": images,
             "values": {**artwork_admin.form_values(artwork), "note": "", **(values or {})},
             "errors": errors or {},
             "seen": artwork_review.submission_token(artwork),
@@ -82,10 +88,12 @@ async def review_queue(
 async def review_detail(
     request: Request,
     artwork_id: uuid.UUID,
+    notice: str | None = None,
+    error: str | None = None,
     admin: User = Depends(get_session_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await _detail_page(request, db, artwork_id)
+    return await _detail_page(request, db, artwork_id, notice=notice, error=error)
 
 
 @router.post("/reviews/{artwork_id}/approve", dependencies=[Depends(verify_csrf)])

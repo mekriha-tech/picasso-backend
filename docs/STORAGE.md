@@ -108,6 +108,50 @@ so the admin can see the original, the 1600px copy and the preview. Artist avata
   artwork delete, the deletion still happens, the row keeps the key and a warning is logged.
 - **Old images** have no original and show "Original not stored, re-upload to add it".
 
+## Watermark strength per image (issue #128)
+
+Uploads are marked at **0.05**; artists see no control. The admin can change one image (or all
+images of one artwork) from the image card on the artwork page or the review page: presets 0.05,
+0.12, 0.18, 0.24, or a custom value from 0.02 to 0.30. Code: `app/services/watermark_strength.py`.
+
+- **Preview** renders the full image from the original and sends it to the signed-in admin only
+  (`no-store`). Nothing is written anywhere. It has no invisible mark, so nothing is registered.
+- **Apply** renders both copies again **from the private original**, through the upload pipeline
+  (1600px cap, copyright tag, new invisible mark, perceptual hash), stores them under new keys on
+  the provider the row already uses, then updates the row, `artworks.primary_image_url` and any
+  `application_works` row sharing the objects, in one commit.
+- **The preview copy (800px) looks the same at every strength**: its small corner mark has a fixed
+  opacity (`PREVIEW_MARK_OPACITY`). Only the full image changes visibly.
+- **Replaced copies** are deleted after the commit, unless a row still points at them by key or URL
+  (artwork images, application works, artwork primary image, exhibition cover, artist cover, user
+  avatar, notification link); those are kept, and the admin is told. A delete that fails is
+  reported and logged, and the object stays public at its old URL. A URL pasted inside free text
+  is not detected. Orders, wishlists and galleries read the current URL, so they follow. A page the
+  frontend cached before the change may show a broken image until it revalidates, and CDN caches
+  may keep serving the old file for a while.
+- **Traceability:** old fingerprint rows are never removed, so "Check an image" still recognises a
+  copy downloaded before the change.
+- **Failure:** if the original cannot be read or a new copy cannot be stored, nothing changes.
+- **Source quality:** a compressed original (over 10 MB on Cloudinary, above) is a valid source. It
+  is already oriented and has no metadata beyond the colour profile; the render has one extra lossy
+  generation, and one with transparency was limited to 16 MP, well above the 1600px output.
+- The name in the mark is the artist's display name **at the time of the change**.
+- **No original** (uploaded before originals were kept, or external URL): the control is disabled,
+  "Re-upload this image to change its watermark".
+- Stored in `artwork_images.watermark_strength` (NULL = never recorded; with an original that
+  means 0.05). `scripts/reprocess_images.py` uses it. Every change adds an `admin_audit_log` row
+  `watermark_strength:<image id>:<old>-><new>`.
+- **Memory:** one render at a time per process. Measured peak process memory on Windows with a 45 MB
+  baseline: 80 to 83 MB for a 1600px original, 263 MB for 24 MP, 416 MB for 40 MP (the same
+  decode cost as an upload); add up to about 30 MB for a 15 MB original held while reading.
+- **Invisible mark** (4 synthetic images, "read correctly / 4", full 1600px then 800px preview):
+  full image 3/4 for every one of: as stored, JPEG q70, resize 50%, resize 50% then JPEG q70,
+  resize 75% then JPEG q70, crop 75% then JPEG q70, identically at 0.05 and 0.24. The fourth
+  picture (large flat colour areas) could not be read at any strength, including the default, so
+  the perceptual hash is the only trace for pictures like it. The preview copy read 3/4 except
+  after resize 50% (1/4 to 3/4) and resize 50% plus JPEG q70 (0/4 to 2/4); those vary from run to
+  run with the random mark id, not with the strength.
+
 ### Owner setup: originals on R2
 
 Do not paste any key into GitHub or chat; type them only into Railway.
@@ -214,8 +258,8 @@ stopped; every copy is marked and impractical. What the code does for NEW upload
   upscaled, WebP quality unchanged.
 - **Watermark** baked into the pixels: on the full image a faint "(c) <Artist display name> . Canvico"
   in **three** places (`FULL_MARK_PLACEMENTS`: top left, bottom left, bottom right; never the middle
-  of the picture, and any half of the image still holds at least one), at 30 degrees. Strength is
-  one constant, `FULL_MARK_OPACITY` (**0.05**, was 0.12 with a dense pattern over the whole image
+  of the picture, and any half of the image still holds at least one), at 30 degrees. Default strength is
+  `FULL_MARK_OPACITY` (**0.05**, changeable per image, see "Watermark strength per image", was 0.12 with a dense pattern over the whole image
   and a black outline). It has no outline: under each letter the pixels are shifted by
   `FULL_MARK_OPACITY x 128` grey levels (about 6 at 0.05), towards white where the picture is dark
   around it and towards black where it is light (decided from the blurred local brightness), so it
@@ -261,7 +305,7 @@ Private originals of artwork images are included (read through the storage layer
 provider that holds them, stored under their `<env>/originals/...` key), so the backup location
 must stay private. Not covered: application photos (and their originals) not yet attached to an
 artwork, and artist avatars. Re-processing never touches originals (it only handles images from
-before protection existed, which have none). Restoring an original is manual: upload the file
+before protection existed, which have none). It uses a row's recorded watermark strength. Restoring an original is manual: upload the file
 again as a `raw`, `authenticated` asset with the same public_id (R2/S3: copy it into the private
 bucket, never the public one). Not tested against real storage.
 

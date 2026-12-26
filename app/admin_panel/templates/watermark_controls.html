@@ -1,0 +1,17 @@
+{% set strength = strengths[image.id] %}
+<div class="watermark">
+  <small>Watermark strength: {{ strength if strength is not none else "not recorded" }}</small>
+  {% if image.original_storage_key %}
+    <form method="get" action="/admin/artworks/{{ artwork.id }}/images/{{ image.id }}/watermark">
+      <input type="hidden" name="next" value="{{ back }}">
+      <select name="preset" aria-label="Watermark strength">
+        {% for p in presets %}<option value="{{ p }}" {% if p == strength %}selected{% endif %}>{{ p }}</option>{% endfor %}
+      </select>
+      <input type="number" name="custom" min="{{ min_strength }}" max="{{ max_strength }}" step="0.01" placeholder="custom" aria-label="Custom watermark strength" style="width: 5rem">
+      <button type="submit">Preview</button>
+    </form>
+  {% else %}
+    <select disabled aria-label="Watermark strength"><option>{{ presets[0] }}</option></select>
+    <small class="hint">{{ reupload_message }}</small>
+  {% endif %}
+</div>

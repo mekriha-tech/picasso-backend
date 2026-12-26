@@ -17,6 +17,7 @@ import logging
 import secrets
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -203,6 +204,7 @@ async def add_image(
             width_px=processed.width,
             height_px=processed.height,
             protected_at=datetime.now(timezone.utc),
+            watermark_strength=Decimal(str(image_processing.FULL_MARK_OPACITY)),
         )
         originals.record(image, vault, original_key, original)
         db.add(image)

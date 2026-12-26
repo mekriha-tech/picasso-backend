@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Watermark: {{ artwork.title }}{% endblock %}
+{% block body %}
+  <p><a href="{{ back_url }}">&larr; Back without changing</a></p>
+  <h1>Watermark strength: {{ artwork.title }}</h1>
+  <p>Nothing has been changed or saved yet. The preview shows the full-size image; the small corner
+    mark on the 800 px preview copy stays the same at every strength.</p>
+  <div style="display: flex; flex-wrap: wrap; gap: 1rem">
+    <figure style="margin: 0; flex: 1 1 24rem">
+      <figcaption>Now: {{ current if current is not none else "not recorded" }}</figcaption>
+      <a href="{{ image.url }}" target="_blank" rel="noopener noreferrer"><img src="{{ image.url }}" alt="Current image" style="max-width: 100%"></a>
+    </figure>
+    <figure style="margin: 0; flex: 1 1 24rem">
+      <figcaption>Preview: {{ strength }}</figcaption>
+      <img src="/admin/artworks/{{ artwork.id }}/images/{{ image.id }}/watermark/preview?strength={{ strength }}" alt="Preview at {{ strength }}" style="max-width: 100%">
+    </figure>
+  </div>
+  <form method="post" action="/admin/artworks/{{ artwork.id }}/images/{{ image.id }}/watermark">
+    {{ csrf_field(request) }}
+    <input type="hidden" name="strength" value="{{ strength }}">
+    <input type="hidden" name="next" value="{{ back }}">
+    {% if image_count > 1 %}
+      <label><input type="checkbox" name="all_images" value="1"> Apply to all images of this artwork</label>
+    {% endif %}
+    <button type="submit">Apply {{ strength }}</button>
+  </form>
+{% endblock %}

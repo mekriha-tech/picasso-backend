@@ -27,7 +27,7 @@ import re
 import unicodedata
 import warnings
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
@@ -49,7 +49,7 @@ FONT_PATH = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "DejaV
 COPYRIGHT_URL = "https://canvico.com"
 BRAND = "Canvico"
 MAX_NAME_CHARS = 60
-FULL_MARK_OPACITY = 0.05  # strength of the faint full-image mark; the one number to tune (was 0.12)
+FULL_MARK_OPACITY = 0.05  # default strength of the full-image mark (the admin may raise it per image)
 # centre of each mark as (fraction of width, fraction of height); three, none in the middle
 FULL_MARK_PLACEMENTS = ((0.27, 0.20), (0.73, 0.80), (0.27, 0.80))
 FULL_MARK_ANGLE = 30  # degrees, rising to the right
@@ -119,11 +119,11 @@ def _draw_mark(layer: Image.Image, xy, text: str, font, alpha: int, anchor="la")
     )
 
 
-def _full_watermark(img: Image.Image, label: str) -> Image.Image:
+def _full_watermark(img: Image.Image, label: str, strength: float | None = None) -> Image.Image:
     """A few faint diagonal marks (FULL_MARK_PLACEMENTS), not a pattern over the whole picture.
 
     No white-with-black-outline text: each pixel under a letter is nudged a fixed number of grey
-    levels (FULL_MARK_OPACITY as if laid over mid-grey) towards white where the picture is dark
+    levels (`strength`, default FULL_MARK_OPACITY, as if laid over mid-grey) towards white where the picture is dark
     around it and towards black where it is light, so it is equally faint on dark, grey and light
     art. Which way is decided from the blurred local brightness. Memory: one single-channel mask
     plus a small low-resolution brightness map, then the pixels in 64-row bands."""
@@ -143,7 +143,7 @@ def _full_watermark(img: Image.Image, label: str) -> Image.Image:
     small = img.convert("RGB").convert("L").resize((max(1, w // 8), max(1, h // 8)), Image.Resampling.BOX)
     small = small.filter(ImageFilter.GaussianBlur(max(1.0, size / 16)))
     local = np.asarray(small.resize((w, h), Image.Resampling.BILINEAR))
-    step = FULL_MARK_OPACITY * 128  # grey levels: what that opacity of white does over mid-grey
+    step = (FULL_MARK_OPACITY if strength is None else strength) * 128  # grey levels: what that opacity of white does over mid-grey
     rgb = np.array(img.convert("RGB"))  # writable copy
     cover = np.asarray(mask)
     for y0 in range(0, h, 64):
@@ -255,12 +255,14 @@ def load_image(data: bytes) -> tuple[Image.Image, bytes | None]:
 
 
 def process_image(
-    data: bytes, artist_name: str | None = "", *, protect: bool = True, mark_id: bytes | None = None
+    data: bytes, artist_name: str | None = "", *, protect: bool = True, mark_id: bytes | None = None,
+    strength: float | None = None,
 ) -> ProcessedImage:
     """Protected by default: watermark, copyright tag, invisible mark and perceptual hash, using
     `artist_name` (blank reads "Artist"). Only an explicit `protect=False` (avatars) skips all of
     them, so a caller that forgets the arguments cannot publish an unmarked artwork.
-    `mark_id` (6 bytes) is random unless the caller supplies one."""
+    `mark_id` (6 bytes) is random unless the caller supplies one. `strength` is that of the full
+    image's visible mark; the preview's corner mark does not depend on it."""
     img, icc_profile = load_image(data)
 
     label = watermark_label(artist_name) if protect else None
@@ -269,7 +271,8 @@ def process_image(
     if not protect:
         mark_id = None
     full, size, fingerprint = _encode(
-        img, FULL_MAX_EDGE, FULL_QUALITY, icc_profile, label, _full_watermark, mark_id, want_hash=protect
+        img, FULL_MAX_EDGE, FULL_QUALITY, icc_profile, label, partial(_full_watermark, strength=strength), mark_id,
+        want_hash=protect
     )
     preview, _, _ = _encode(
         img, PREVIEW_MAX_EDGE, PREVIEW_QUALITY, icc_profile, label, _preview_watermark, mark_id
@@ -278,3 +281,14 @@ def process_image(
         full=full, preview=preview, width=size[0], height=size[1],
         mark_id=mark_id.hex() if mark_id else None, phash=fingerprint,
     )
+
+
+def render_full_preview(data: bytes, artist_name: str | None, strength: float) -> bytes:
+    """The full image as it would look at `strength`, for the admin to judge before applying.
+    No invisible mark: nothing is registered for a picture that is never published."""
+    img, icc_profile = load_image(data)
+    full, _, _ = _encode(
+        img, FULL_MAX_EDGE, FULL_QUALITY, icc_profile, watermark_label(artist_name),
+        partial(_full_watermark, strength=strength),
+    )
+    return full

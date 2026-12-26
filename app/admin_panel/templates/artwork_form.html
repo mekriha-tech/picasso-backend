@@ -139,6 +139,7 @@
                 {% else %}<span class="badge">not yet protected</span>{% endif %}
               </li>
             </ul>
+            {% with back = "edit" %}{% include "watermark_controls.html" %}{% endwith %}
             {% if not loop.first %}
               <form class="inline" method="post" action="/admin/artworks/{{ artwork.id }}/images/{{ image.id }}/move">
                 {{ csrf_field(request) }}<input type="hidden" name="direction" value="up"><button type="submit">&larr; Earlier</button>

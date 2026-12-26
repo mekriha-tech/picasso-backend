@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import DateTime, Text, SmallInteger, Integer, Boolean, ForeignKey, Index, text
+from decimal import Decimal
+from sqlalchemy import DateTime, Text, SmallInteger, Integer, Numeric, Boolean, ForeignKey, Index, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
@@ -37,6 +38,10 @@ class ArtworkImage(Base):
     # Set once the stored objects carry the watermark and copyright tag (new uploads, or the
     # re-process script). NULL = still the old unmarked derivative. Guards against marking twice.
     protected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Strength of the full image's visible watermark (app/services/watermark_strength.py).
+    # NULL = never recorded.
+    watermark_strength: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
 
     # Private copy of the uploaded file (app/services/originals.py). Never put these in a public
     # or artist schema. NULL = not stored (external URL, or uploaded before issue #120).

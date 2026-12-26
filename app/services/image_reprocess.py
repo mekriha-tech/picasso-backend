@@ -29,6 +29,7 @@ import logging
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import func, or_, select
@@ -167,6 +168,9 @@ async def reprocess_images(
             "preview_key": image.preview_storage_key,
         }
         artwork_id = image.artwork_id
+        strength = image.watermark_strength
+        if strength is None:
+            strength = Decimal(str(image_processing.FULL_MARK_OPACITY))
         await db.rollback()
         if len(refs) != 2 or not all(storage.owns(k, u) for k, u in refs):
             report.skipped_not_owned += 1
@@ -184,7 +188,9 @@ async def reprocess_images(
                 )
             ).scalar_one_or_none()
             await db.rollback()
-            processed = await asyncio.to_thread(image_processing.process_image, fetched[0].data, name or "")
+            processed = await asyncio.to_thread(
+                image_processing.process_image, fetched[0].data, name or "", strength=float(strength)
+            )
         except Exception as exc:
             await db.rollback()
             report.errors.append(f"image {image_id}: {type(exc).__name__}: {exc}")
@@ -217,6 +223,7 @@ async def reprocess_images(
             row.storage_key, row.preview_storage_key = new_full_key, new_preview_key
             row.width_px, row.height_px = processed.width, processed.height
             row.protected_at = now
+            row.watermark_strength = strength
             artwork = await db.get(Artwork, row.artwork_id)
             fingerprints.add_fingerprints(
                 db, mark_id=processed.mark_id, phash=processed.phash, artwork_image_id=image_id,

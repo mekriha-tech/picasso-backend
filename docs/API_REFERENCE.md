@@ -1062,6 +1062,20 @@ from the JSON API above:
       artwork id), and are refused if the work was withdrawn or resubmitted since the page was opened.
     - Admins may also publish a `pending_review` work with the ordinary status change (keeps its
       current listing type and price; not audit logged). Bulk review and CSV import list drafts only.
+  - **Watermark strength** (issue #128; controls on each image card of the edit page and of
+    `GET /admin/reviews/{id}`; no JSON API):
+    - `GET /admin/artworks/{id}/images/{image_id}/watermark?preset=&custom=&next=edit|review` -
+      comparison page with an Apply button. `custom` wins over `preset`. Allowed: 0.02 to 0.30,
+      at most two decimals; anything else redirects back with `?error=`.
+    - `GET /admin/artworks/{id}/images/{image_id}/watermark/preview?strength=` - `200`
+      `image/webp` rendered from the original, `Cache-Control: private, no-store`, nothing stored.
+      `422` with a plain-text reason when it cannot be made.
+    - `POST /admin/artworks/{id}/images/{image_id}/watermark` (`strength`, `next`,
+      `all_images=1` for every image of the artwork; CSRF) - `303` back with `?notice=` and/or
+      `?error=`. The image's `url` and `preview_url` (and the artwork's `primary_image_url`)
+      change, so clients must not treat them as permanent.
+    - Without a stored original the controls are disabled: `Re-upload this image to change its
+      watermark`.
   - `GET /admin/artworks/new`, `POST /admin/artworks/new` - create a draft (artist, title, year,
     medium, dimensions, width/height cm, category, listing type, price, description). Validation
     errors re-render the form with `422`. Listing type is `sale` or `display`; `auction` is not

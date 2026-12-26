@@ -17,7 +17,7 @@ from app.models.user import User
 from app.services import artwork_admin, artwork_review
 from app.services import artwork_images as images_service
 from app.services import artworks as artworks_service
-from app.services import image_processing, originals
+from app.services import image_processing, originals, watermark_strength
 from app.services.storage import (
     ImageStorage,
     StorageError,
@@ -96,6 +96,7 @@ async def _render_form(
             "notice": notice,
             "artists": await artwork_admin.list_artist_choices(db),
             "images": images,
+            **watermark_strength.card_context(images),
             "statuses": [s.value for s in ArtworkStatus],
             "listing_types": listing_types,
             "storage_configured": storage.configured,

@@ -11,9 +11,13 @@
   {% if errors.approve %}<p class="error">{{ errors.approve }}</p>{% endif %}
   {% if errors %}<p class="error">Nothing was changed. Please fix the problem below.</p>{% endif %}
 
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
   <div class="grid">
     {% for image in images %}
-      <div class="card"><a href="{{ image.url }}"><img src="{{ image.preview_url or image.url }}" alt="{{ image.alt_text or artwork.title }}"></a></div>
+      <div class="card"><a href="{{ image.url }}"><img src="{{ image.preview_url or image.url }}" alt="{{ image.alt_text or artwork.title }}"></a>
+        {% with back = "review" %}{% include "watermark_controls.html" %}{% endwith %}
+      </div>
     {% else %}
       <p>No images.</p>
     {% endfor %}
