@@ -123,6 +123,9 @@ LIMIT_MARGIN = 0.95  # aim this far below the limit
 _JPEG_LADDER = ((1, 95), (1, 92), (1, 88), (1, 84), (1, 80), (0.85, 85), (0.7, 85), (0.6, 85))
 _WEBP_LADDER = ((1, 92), (1, 85), (0.85, 85), (0.7, 85), (0.6, 85))  # slower to encode
 _MAX_EDGE = {"JPEG": 65000, "WEBP": 16383}
+# The WebP encoder needs about 25 bytes a pixel (1 GB at 40 MP; measured), so pictures with
+# transparency are also capped in pixels.
+_WEBP_MAX_PIXELS = 16_000_000
 _compressing = threading.Lock()
 
 
@@ -159,6 +162,8 @@ def _compress(data: bytes, target: int) -> Original:
 
     fmt, ladder = ("WEBP", _WEBP_LADDER) if alpha else ("JPEG", _JPEG_LADDER)
     fits = min(1, _MAX_EDGE[fmt] / max(img.size))
+    if fmt == "WEBP":
+        fits = min(fits, (_WEBP_MAX_PIXELS / (img.width * img.height)) ** 0.5)
     for scale, quality in _steps(ladder):
         size = tuple(max(1, round(edge * min(scale, fits))) for edge in img.size)
         work = img if size == img.size else img.resize(size, Image.Resampling.LANCZOS)

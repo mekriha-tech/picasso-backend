@@ -7,7 +7,7 @@ import pytest
 from PIL import Image, ImageCms
 
 from app.main import app
-from app.services import artist_applications, originals
+from app.services import artist_applications, image_processing, originals
 from app.services.storage import CloudinaryStorage, R2Storage, S3Storage
 from tests.test_originals import (  # noqa: F401  (fixtures)
     add, client, draft_application, login, mk_user, original_url, rows, setup_artwork, store,
@@ -16,7 +16,6 @@ from tests.test_originals import (  # noqa: F401  (fixtures)
 from app.models.application_work import ApplicationWork
 from app.models.artist_application import ApplicationStatus
 from app.models.artwork_image import ArtworkImage
-from app.models.image_fingerprint import ImageFingerprint
 
 LIMIT = 200_000
 ICC = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
@@ -100,6 +99,14 @@ def test_transparent_png_becomes_webp_and_keeps_alpha():
     assert result.info["icc_profile"] == ICC and len(out.data) <= len(data) // 2
 
 
+def test_a_very_large_transparent_picture_is_capped_to_bound_memory(monkeypatch):
+    monkeypatch.setattr(originals, "_WEBP_MAX_PIXELS", 60_000)
+    img = noise("RGBA")
+    data = encode(img, "PNG")
+    out = originals.prepare(data, len(data) // 2)
+    assert (out.width, out.height) == (300, 200)
+
+
 def test_opaque_png_becomes_jpeg():
     img = noise("RGBA")
     img.putalpha(255)
@@ -136,18 +143,18 @@ def test_upload_stores_the_compressed_copy_and_marks_it(harness, store):
     assert img.original_storage_key.endswith(".jpg")
 
 
-def test_display_copies_and_fingerprint_come_from_the_uploaded_file(harness, store):
-    data = big_jpeg()
-    plain = add(harness, store, setup_artwork(harness), data)
+def test_display_copies_and_fingerprint_come_from_the_uploaded_file(harness, store, monkeypatch):
+    seen = []
+    real = image_processing.process_image
+    monkeypatch.setattr(
+        image_processing, "process_image", lambda data, *a: seen.append(data) or real(data, *a)
+    )
     store.private_max_bytes = 60_000
-    small = add(harness, store, setup_artwork(harness), data)
-    assert small.original_compressed_from_bytes and not plain.original_compressed_from_bytes
-    assert (small.width_px, small.height_px) == (plain.width_px, plain.height_px) == (900, 600)
-    hashes = {
-        r.artwork_image_id: r.hash for r in rows(harness, ImageFingerprint)
-        if r.algorithm == "phash64-v1"
-    }
-    assert hashes[small.id] == hashes[plain.id]
+    data = big_jpeg()
+    img = add(harness, store, setup_artwork(harness), data)
+    # everything public (and the mark and hash) is made from the upload, not the shrunken copy
+    assert seen == [data] and img.original_compressed_from_bytes
+    assert img.original_width_px < 900 and (img.width_px, img.height_px) == (900, 600)
 
 
 def test_application_photo_and_its_approved_copy_are_marked(harness, store):
