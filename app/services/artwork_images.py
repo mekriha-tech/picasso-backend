@@ -163,7 +163,7 @@ async def add_image(
     # runs in a worker thread. Raises InvalidImageError / ImageTooLargeError.
     artist_name = await _artist_name(db, artwork_id)
     processed = await asyncio.to_thread(image_processing.process_image, data, artist_name)
-    original = await asyncio.to_thread(originals.prepare, data)
+    original = await asyncio.to_thread(originals.prepare, data, storage.private_max_bytes)
 
     alt = (alt_text or "").strip()[:MAX_ALT_TEXT_LENGTH] or None
 

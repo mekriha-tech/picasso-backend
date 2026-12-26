@@ -116,6 +116,7 @@
                   <a href="/admin/artworks/{{ artwork.id }}/images/{{ image.id }}/original" target="_blank" rel="noopener noreferrer">Original</a>
                   <small>{{ image.original_width_px }} x {{ image.original_height_px }} px,
                     {% if image.original_size_bytes >= 1048576 %}{{ "%.1f"|format(image.original_size_bytes / 1048576) }} MB{% else %}{{ (image.original_size_bytes / 1024)|round(0, "ceil")|int }} KB{% endif %}</small>
+                  {% if image.original_compressed_from_bytes %}<span class="badge">Original compressed (was {{ "%.1f"|format(image.original_compressed_from_bytes / 1048576) }} MB)</span>{% endif %}
                 {% else %}
                   <small>Original not stored, re-upload to add it</small>
                 {% endif %}

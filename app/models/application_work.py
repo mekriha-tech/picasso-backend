@@ -41,6 +41,7 @@ class ApplicationWork(Base):
     original_width_px: Mapped[int | None] = mapped_column(Integer)
     original_height_px: Mapped[int | None] = mapped_column(Integer)
     original_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    original_compressed_from_bytes: Mapped[int | None] = mapped_column(Integer)
 
     __table_args__ = (
         CheckConstraint("slot_index BETWEEN 0 AND 2", name="application_works_slot_index_check"),

@@ -999,10 +999,10 @@ image's full-size `url`. Every image response item has this shape (`ArtworkImage
 **Private originals (issue #120), all artwork and application photo uploads** (admin, studio,
 application works): the uploaded file is also stored privately. No JSON request or response field
 exposes it; only the admin panel serves it. If it cannot be stored the whole upload fails with the
-errors above and nothing is saved. The storage plan may accept less than 15 MB (Cloudinary Free:
-10 MB per file); such a file answers `413`
-`{"detail": "Image is too large to store. Image storage accepts files up to 10 MB."}`. Show the
-`detail` text as is. Deleting an image, artwork or application photo also deletes its original.
+errors above and nothing is saved. A file over the storage plan's per-file limit (Cloudinary Free:
+10 MB) is accepted up to the usual 15 MB and its stored original is compressed to fit (issue #123;
+see `docs/STORAGE.md`), so it no longer answers `413`. A `413` "Image is too large to store..."
+remains possible only if the provider refuses a file; show the `detail` text as is. Deleting an image, artwork or application photo also deletes its original.
 
 - `PUT /api/v1/admin/artworks/{id}/images/order` body `{"image_ids": ["uuid", ...]}` -> `200`
   `list[ArtworkImageOut]`. The list must contain every image of the artwork exactly once, else

@@ -63,10 +63,25 @@ so the admin can see the original, the 1600px copy and the preview. Artist avata
   Object Read, Write and Delete on it. A "private key" inside the public bucket would not be
   private, so without this bucket (or if it names the public one) uploads answer 503.
 - **No fallback.** If the original cannot be stored, the whole upload fails and nothing is saved.
-- **Size limit.** Cloudinary Free accepts at most **10 MB per file** (images and raw;
-  https://cloudinary.com/pricing/compare-plans), while the app accepts 15 MB. A 10 to 15 MB file
-  is refused with 413 "Image is too large to store...". The app does not hard-code the number:
-  a plan with a higher limit (Plus: 20 MB) lifts it with no code change.
+- **Size limit and compression (issue #123).** Cloudinary Free accepts at most **10 MB per file**
+  (images and raw; https://cloudinary.com/pricing/compare-plans), while the app accepts 15 MB. An
+  original over 10 MB is therefore **re-encoded before it is stored**. Such an original is **not
+  byte for byte, and the uploaded file is not kept anywhere**.
+  - The limit belongs to the provider that stores the original
+    (`CloudinaryStorage.private_max_bytes`; R2 and S3 have none), so compression stops by itself
+    when originals go to R2/S3. The number is fixed in the code: after a Cloudinary plan upgrade,
+    raise it there.
+  - The result is at most 9.5 MB. Opaque pictures become JPEG: quality 95, 92, 88, 84, 80 at full
+    pixel size, then quality 85 at 85%, 70%, 60% of each side (then ever smaller). Pictures with
+    transparency become WebP: quality 92, 85 at full size, then 85 at 85%, 70%, 60%; they are also
+    limited to 16 megapixels to bound memory.
+  - The colour profile is kept and the EXIF orientation is applied to the pixels. All other
+    metadata (camera data, XMP, GPS) is dropped. CMYK and greyscale stay so; 16-bit becomes 8-bit.
+  - The row records `original_compressed_from_bytes` (the uploaded size). The admin image card and
+    application photo show "Original compressed (was 12.4 MB)" and the download is named
+    `compressed-original-...`. No public or artist response mentions it.
+  - The 1600px copy, preview, watermark, invisible mark and fingerprint are made from the uploaded
+    file, not from the compressed one.
 - **Location data.** GPS values in EXIF and uncompressed XMP are overwritten in place (same file
   length, pixels and all other metadata untouched), so the file is "untouched" except for that.
   Not covered: compressed PNG text chunks, camera maker notes, place names typed into captions,
@@ -460,8 +475,8 @@ Embedding takes about 0.1 seconds per 1600px image.
 
 ## Not verified against real services
 
-Private originals (authenticated raw upload, signed download, delete, the 10 MB refusal and its
-message, the private bucket) have only been exercised with fakes. After deploy: upload a test
+Private originals (authenticated raw upload, signed download, delete, the compression of files over
+10 MB, the provider's own size refusal, the private bucket) have only been exercised with fakes. After deploy: upload a test
 image, open **Original** in the admin, check that the same asset's unsigned
 `https://res.cloudinary.com/<cloud>/raw/authenticated/<key>` URL is refused, then delete the image
 and confirm the asset is gone from the Media Library.

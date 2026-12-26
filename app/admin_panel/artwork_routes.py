@@ -363,11 +363,12 @@ async def artwork_image_original(
         return _redirect(back, error=str(exc))
     await originals.record_download(db, admin, image)
     ext = key.rsplit(".", 1)[-1]
+    prefix = "compressed-" if image.original_compressed_from_bytes else ""
     return StreamingResponse(
         chunks,
         media_type=originals.content_type_for_key(key),
         headers={
-            "Content-Disposition": f'inline; filename="original-{image_id}.{ext}"',
+            "Content-Disposition": f'inline; filename="{prefix}original-{image_id}.{ext}"',
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         },
